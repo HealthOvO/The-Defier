@@ -2,13 +2,15 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const nodeCheckManifest = require('./node-check-manifest.cjs');
+
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
+const nodeGateIncludes = (needle) => nodeCheckManifest.includes(`tests/${needle}`);
 
 const frontendUpgradeCss = read('css/frontend-upgrade.css');
 const uiGalleryAudit = read('tests/browser_ui_gallery_audit.mjs');
 const releaseCoverageChecks = read('tests/sanity_release_gate_coverage_checks.cjs');
-const runNodeChecks = read('tests/run_node_checks.sh');
 
 [
   '#battle-screen #battle-command-panel',
@@ -50,7 +52,7 @@ const runNodeChecks = read('tests/run_node_checks.sh');
   'coreLoopHitTargetChecks',
 ].forEach((needle) => {
   assert.ok(
-    releaseCoverageChecks.includes(needle) || runNodeChecks.includes(needle),
+    releaseCoverageChecks.includes(needle) || nodeGateIncludes(needle),
     `release/node gate should pin core-loop design-system coverage marker: ${needle}`,
   );
 });

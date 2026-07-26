@@ -2,6 +2,8 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const nodeCheckManifest = require('./node-check-manifest.cjs');
+
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
@@ -18,7 +20,6 @@ const game = read('js/game.js');
 const socialView = read('js/views/SocialView.js');
 const challengeHub = read('js/core/challenge_hub.js');
 const css = read('css/pvp.css');
-const nodeGate = read('tests/run_node_checks.sh');
 const browserGate = read('tests/run_browser_release_checks.sh');
 const liveBrowserAudit = read('tests/browser_pvp_live_audit.mjs');
 const frontendLayoutAudit = read('tests/browser_frontend_layout_audit.mjs');
@@ -50,6 +51,11 @@ assert.ok(
 assert.ok(
   /@media \(max-width: 520px\)[\s\S]*?#pvp-screen #tab-live \.pvp-live-loadout-presets\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\);/.test(css),
   'mobile live PVP should keep all three loadout presets in a complete three-column row',
+);
+assert.ok(
+  /#pvp-screen \.jade-slip-row\s*\{[\s\S]*?min-height:\s*88px;[\s\S]*?height:\s*auto;/.test(css)
+    && /#pvp-screen \.rank-risk-chip\.axis\s*\{[\s\S]*?display:\s*none;/.test(css),
+  'mobile ranking rows should grow with their content and keep the duplicate risk axis from forcing a fourth line',
 );
 assert.ok(
   frontendLayoutAudit.includes("live: ['[data-live-action=\"join-queue\"]', '[data-live-loadout-preset]']"),
@@ -1074,7 +1080,10 @@ assert.ok(game.includes('replayShareViewer: pvpReplayShareViewer'), 'render_game
 assert.ok(game.includes('parsePublicReplayShareConfig()'), 'game boot should parse public replay share query');
 assert.ok(game.includes("params.get('pvpReplayShare')"), 'game boot should recognize pvpReplayShare links');
 assert.ok(game.includes('runPublicReplayShareBootFlow()'), 'game boot should open the public replay share viewer');
-assert.ok(nodeGate.includes('node tests/sanity_pvp_live_ui_contract_checks.cjs'), 'node gate should run live UI contract check');
+assert.ok(
+  nodeCheckManifest.includes('tests/sanity_pvp_live_ui_contract_checks.cjs'),
+  'node gate should run live UI contract check',
+);
 assert.ok(browserGate.includes('node tests/browser_automation_boot_audit.mjs "$BASE_URL" "$OUTPUT_ROOT/automation-boot"'), 'browser release gate should run automation boot audit');
 assert.ok(browserGate.includes('node tests/browser_pvp_live_audit.mjs "$BASE_URL" "$OUTPUT_ROOT/pvp-live"'), 'browser release gate should run live PVP audit');
 

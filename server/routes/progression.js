@@ -1,8 +1,7 @@
 const crypto = require('node:crypto');
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
-const { verifyRequestIntegrity } = require('../utils/hmac');
-const { asyncHandler, getSignedBusinessPayload } = require('./route-helpers');
+const { asyncHandler, getSignedBusinessPayload, requireSignedPayload } = require('./route-helpers');
 const {
     claimReward,
     getLedger,
@@ -27,24 +26,6 @@ const {
 } = require('../progression/authoritative-runs/service');
 
 const router = express.Router();
-
-function requireSignedPayload(req, res, payload, route) {
-    const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {
-        route,
-        userId: req.user && req.user.id,
-        sessionToken: req.authToken,
-        signatureMode: req.body && req.body.signatureMode
-    });
-    if (!integrity.ok || integrity.skipped) {
-        res.status(integrity.ok ? 400 : integrity.status).json({
-            success: false,
-            reason: integrity.ok ? 'missing-signature' : integrity.reason,
-            message: integrity.ok ? '缺少完整性签名' : integrity.message
-        });
-        return false;
-    }
-    return true;
-}
 
 function getOpsToken() {
     return String(process.env.DEFIER_OPS_TOKEN || '').trim();
@@ -80,7 +61,9 @@ router.get('/status', authenticate, asyncHandler(async (req, res) => {
 
 router.post('/authoritative-runs', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/progression/authoritative-runs')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/progression/authoritative-runs'
+    })) return;
     res.json(await issueAuthoritativeRun(req.user.id, payload));
 }));
 
@@ -106,7 +89,9 @@ router.post('/authoritative-runs/:runId/actions', authenticate, asyncHandler(asy
             message: '动作 run 与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/progression/authoritative-runs/:runId/actions')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/progression/authoritative-runs/:runId/actions'
+    })) return;
     res.json(await submitAuthoritativeRunAction(req.user.id, runId, payload));
 }));
 
@@ -120,13 +105,17 @@ router.post('/authoritative-runs/:runId/settle', authenticate, asyncHandler(asyn
             message: '结算 run 与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/progression/authoritative-runs/:runId/settle')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/progression/authoritative-runs/:runId/settle'
+    })) return;
     res.json(await settleAuthoritativeRun(req.user.id, runId, payload));
 }));
 
 router.post('/verified-runs/tickets', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/progression/verified-runs/tickets')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/progression/verified-runs/tickets'
+    })) return;
     res.json(await issueVerifiedRunTicket(req.user.id, payload));
 }));
 
@@ -140,7 +129,9 @@ router.post('/verified-runs/:ticketId/checkpoints', authenticate, asyncHandler(a
             message: 'checkpoint ticket 与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/progression/verified-runs/:ticketId/checkpoints')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/progression/verified-runs/:ticketId/checkpoints'
+    })) return;
     res.json(await recordVerifiedRunCheckpoint(req.user.id, ticketId, payload));
 }));
 
@@ -154,13 +145,17 @@ router.post('/verified-runs/:ticketId/settle', authenticate, asyncHandler(async 
             message: 'settlement ticket 与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/progression/verified-runs/:ticketId/settle')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/progression/verified-runs/:ticketId/settle'
+    })) return;
     res.json(await settleVerifiedRun(req.user.id, ticketId, payload));
 }));
 
 router.post('/events', authenticate, asyncHandler(async (req, res) => {
     const events = req.body && req.body.events;
-    if (!requireSignedPayload(req, res, { events }, 'POST /api/progression/events')) return;
+    if (!requireSignedPayload(req, res, { events }, {
+        route: 'POST /api/progression/events'
+    })) return;
     res.json(await recordClientEvents(req.user.id, events));
 }));
 
@@ -175,7 +170,9 @@ router.post('/rewards/:objectiveId/claim', authenticate, asyncHandler(async (req
             message: '领奖目标与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, { objectiveId, cycleId }, 'POST /api/progression/rewards/:objectiveId/claim')) return;
+    if (!requireSignedPayload(req, res, { objectiveId, cycleId }, {
+        route: 'POST /api/progression/rewards/:objectiveId/claim'
+    })) return;
     res.json(await claimReward(req.user.id, objectiveId, cycleId));
 }));
 

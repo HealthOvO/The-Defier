@@ -6,6 +6,7 @@ import { ProgressionService } from "./progression-service.js";
  */
 export const AuthService = {
   isInitialized: false,
+  initFailureWarningKey: '',
   currentUser: null,
   saveQueueBySlot: {},
   latestSaveTimeBySlot: {},
@@ -229,13 +230,18 @@ export const AuthService = {
     }
     const result = BackendClient.init();
     if (result.success) {
+      this.initFailureWarningKey = '';
       this.isInitialized = true;
       this.currentUser = BackendClient.getCurrentUser();
       this.loadRevisionCacheForUser(this.currentUser);
       console.log(`AuthService Initialized [Provider: ${BackendClient.provider}]. Current User:`, this.currentUser);
     } else {
-      const log = result.message === '服务器配置缺失' ? console.warn : console.error;
-      log('BackendClient initialization failed:', result.message);
+      const warningKey = String(result.message || 'unknown');
+      if (this.initFailureWarningKey !== warningKey) {
+        const log = result.message === '服务器配置缺失' ? console.warn : console.error;
+        log('BackendClient initialization failed:', result.message);
+        this.initFailureWarningKey = warningKey;
+      }
       this.initError = result.message;
       this.isInitialized = false;
       this.currentUser = null;

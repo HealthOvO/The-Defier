@@ -210,6 +210,7 @@ assert.deepEqual(
     options: {
       method: 'POST',
       authToken: 'session-token-a-32-characters',
+      idempotencyKey: 'slot-mutation-0001',
       data: {
         protocolVersion: CLOUD_STATE_PROTOCOL_VERSION,
         slotIndex: 2,
@@ -252,6 +253,11 @@ assert.deepEqual(
     globalUpdatedAt: 321
   },
   'global save signature should cover the v2 envelope'
+);
+assert.equal(
+  requestCalls.at(-1).options.idempotencyKey,
+  'global-mutation-0001',
+  'global save should authorize retries with its signed mutationId'
 );
 
 let signatureAbortRequests = 0;
@@ -392,6 +398,11 @@ assert.deepEqual(
   'slot restore signature should cover the v2 restore envelope'
 );
 assert.equal(slotRestore.revisionId, 'slot-restored-rev');
+assert.equal(
+  requestCalls.at(-1).options.idempotencyKey,
+  'slot-restore-mutation',
+  'slot restore should authorize retries with its signed mutationId'
+);
 
 const globalHistory = await BackendClient.getGlobalDataHistory({ limit: 4 });
 assert.equal(globalHistory.success, true, 'global history should succeed');
@@ -413,6 +424,11 @@ assert.deepEqual(
   'global restore signature should cover the v2 restore envelope'
 );
 assert.equal(globalRestore.revisionId, 'global-restored-rev');
+assert.equal(
+  requestCalls.at(-1).options.idempotencyKey,
+  'global-restore-mutation',
+  'global restore should authorize retries with its signed mutationId'
+);
 
 localStorage.setItem(revisionStorageKey(userA), JSON.stringify({
   slots: [

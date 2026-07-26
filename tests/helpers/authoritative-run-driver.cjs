@@ -55,6 +55,25 @@ function getCompletedLineDamageReduction(tactic) {
   return Number(selectedLine?.effects?.damageReduction || 0);
 }
 
+function chooseLowestRiskRoute(projection) {
+  if (projection?.phase !== 'route') {
+    throw new Error(`route projection is required, received: ${projection?.phase || 'missing'}`);
+  }
+  const choices = Array.isArray(projection.route?.choices)
+    ? projection.route.choices.slice()
+    : [];
+  if (choices.length === 0) {
+    throw new Error('route projection must include at least one choice');
+  }
+  choices.sort((left, right) => {
+    const leftRating = Number(left?.routeContract?.difficultyRating || 0);
+    const rightRating = Number(right?.routeContract?.difficultyRating || 0);
+    return leftRating - rightRating
+      || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''));
+  });
+  return ['select_node', { nodeId: choices[0].nodeId }];
+}
+
 function createBattleCommandChooser({ blockCardIds = [], damageCardIds = [] } = {}) {
   const blockCards = new Set(blockCardIds);
   const damageCards = new Set(damageCardIds);
@@ -123,5 +142,6 @@ function createBattleCommandChooser({ blockCardIds = [], damageCardIds = [] } = 
 }
 
 module.exports = {
+  chooseLowestRiskRoute,
   createBattleCommandChooser,
 };

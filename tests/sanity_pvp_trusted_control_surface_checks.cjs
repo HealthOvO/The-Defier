@@ -2,13 +2,14 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const nodeCheckManifest = require('./node-check-manifest.cjs');
+
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
 const html = read('index.html');
 const upgradeCss = read('css/frontend-upgrade.css');
 const liveBrowserAudit = read('tests/browser_pvp_live_audit.mjs');
-const nodeGate = read('tests/run_node_checks.sh');
 const releaseCoverage = read('tests/sanity_release_gate_coverage_checks.cjs');
 
 [
@@ -70,6 +71,9 @@ const releaseCoverage = read('tests/sanity_release_gate_coverage_checks.cjs');
 [
   'node tests/sanity_pvp_trusted_control_surface_checks.cjs',
 ].forEach((needle) => {
-  assert.ok(nodeGate.includes(needle), `node gate should run trusted PVP control surface check: ${needle}`);
+  assert.ok(
+    nodeCheckManifest.includes(needle.replace(/^node /, '')),
+    `node gate should run trusted PVP control surface check: ${needle}`,
+  );
   assert.ok(releaseCoverage.includes(needle), `release coverage gate should enforce trusted PVP control surface check: ${needle}`);
 });

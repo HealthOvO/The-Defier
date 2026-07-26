@@ -236,6 +236,28 @@ function signLegacySave(saveData, token, saltPrefix = 'legacy-save') {
   return { salt, signature, signatureMode: 'session' };
 }
 
+function assertJsonContentHash(value, contentHash, label) {
+  const serialized = JSON.stringify(value);
+  assert.strictEqual(typeof serialized, 'string', `${label} should be JSON serializable`);
+  assert.match(contentHash || '', /^[a-f0-9]{64}$/, `${label} should expose a SHA-256 contentHash`);
+  const actualHash = crypto.createHash('sha256').update(serialized, 'utf8').digest('hex');
+  assert.strictEqual(actualHash, contentHash, `${label} data and contentHash should come from the same snapshot`);
+}
+
+function assertSlotSnapshot(response, slotIndex, label) {
+  assert.strictEqual(response.status, 200, `${label}: ${JSON.stringify(response.payload)}`);
+  const slot = response.payload?.data?.find(entry => entry.slotIndex === slotIndex);
+  assert(slot, `${label} should include slot ${slotIndex}: ${JSON.stringify(response.payload)}`);
+  assertJsonContentHash(slot.saveData, slot.contentHash, label);
+  return slot;
+}
+
+function assertGlobalSnapshot(response, label) {
+  assert.strictEqual(response.status, 200, `${label}: ${JSON.stringify(response.payload)}`);
+  assertJsonContentHash(response.payload?.data, response.payload?.contentHash, label);
+  return response.payload;
+}
+
 async function registerUser(prefix) {
   const username = `${String(prefix || 'cloud').slice(0, 8)}_${Date.now().toString(36)}_${Math.floor(Math.random() * 46656).toString(36)}`;
   const password = 'pwd123456';
@@ -376,6 +398,7 @@ async function main() {
     const slotZero = slotReadAfterInitial.payload?.data?.find(entry => entry.slotIndex === 0);
     assert.strictEqual(slotZero?.revisionId, initialSlot.payload?.revisionId, 'GET /api/saves should expose head metadata for slot');
     assert.strictEqual(slotZero?.saveData?.marker, 'slot-v2-initial');
+    assertJsonContentHash(slotZero?.saveData, slotZero?.contentHash, 'initial slot snapshot');
 
     const raceBaseRevisionId = initialSlot.payload.revisionId;
     const racePayloadA = {
@@ -487,6 +510,7 @@ async function main() {
     assert.strictEqual(restoredHead?.saveData?.marker, 'slot-v2-initial', `restore should move current head back to initial content: ${JSON.stringify(restoredHead)}`);
     assert(Number(restoredHead?.saveTime) > Number(initialSlot.payload?.saveTime || 0), 'restore should project a fresh canonical saveTime');
     assert.strictEqual(restoredHead?.saveData?.timestamp, restoredHead?.saveTime, 'restored slot projection timestamp should match canonical saveTime');
+    assertJsonContentHash(restoredHead?.saveData, restoredHead?.contentHash, 'restored slot snapshot');
 
     const foreignRestorePayload = {
       protocolVersion: PROTOCOL_VERSION,
@@ -560,6 +584,7 @@ async function main() {
     assert.strictEqual(globalRead.payload?.revisionId, restoredGlobal.payload?.revisionId);
     assert(Number(globalRead.payload?.globalUpdatedAt) > Number(initialGlobal.payload?.globalUpdatedAt || 0), 'global restore should project a fresh canonical time');
     assert.strictEqual(globalRead.payload?.data?.updatedAt, globalRead.payload?.globalUpdatedAt, 'restored global updatedAt should match projection');
+    assertJsonContentHash(globalRead.payload?.data, globalRead.payload?.contentHash, 'restored global snapshot');
 
     const legacySlotSaveData = { marker: 'legacy-slot-write', hp: 45 };
     const legacySlotWrite = await request('/api/saves', {
@@ -587,8 +612,27 @@ async function main() {
     const secondarySaves = await request('/api/saves', { token: secondary.token });
     const secondarySlot = secondarySaves.payload?.data?.find(entry => entry.slotIndex === 1);
     assert.strictEqual(secondarySlot?.revisionNumber, 1, 'legacy slot write should append its first revision');
+    assertJsonContentHash(secondarySlot?.saveData, secondarySlot?.contentHash, 'legacy slot write snapshot');
     const secondaryGlobal = await request('/api/user/global', { token: secondary.token });
     assert.strictEqual(secondaryGlobal.payload?.revisionNumber, 1, 'legacy global write should append its first revision');
+    assertJsonContentHash(secondaryGlobal.payload?.data, secondaryGlobal.payload?.contentHash, 'legacy global write snapshot');
+
+    await dbRun(
+      `DELETE FROM cloud_state_heads
+       WHERE user_id = ? AND entity_key IN ('slot:1', 'global')`,
+      [secondary.userId]
+    );
+    const legacySlotWithoutHead = await request('/api/saves', { token: secondary.token });
+    const slotWithoutHead = legacySlotWithoutHead.payload?.data?.find(entry => entry.slotIndex === 1);
+    assert.strictEqual(slotWithoutHead?.saveData?.marker, 'legacy-slot-write', 'legacy slot data should remain readable without a head row');
+    for (const field of ['revisionId', 'revisionNumber', 'contentHash', 'headUpdatedAt']) {
+      assert.strictEqual(slotWithoutHead?.[field], null, `legacy slot ${field} should remain null without a head row`);
+    }
+    const legacyGlobalWithoutHead = await request('/api/user/global', { token: secondary.token });
+    assert.strictEqual(legacyGlobalWithoutHead.payload?.data?.marker, 'legacy-global-write', 'legacy global data should remain readable without a head row');
+    for (const field of ['revisionId', 'revisionNumber', 'contentHash', 'headUpdatedAt']) {
+      assert.strictEqual(legacyGlobalWithoutHead.payload?.[field], null, `legacy global ${field} should remain null without a head row`);
+    }
 
     let retainedHeadRevisionId = null;
     for (let index = 0; index < 25; index += 1) {
@@ -737,6 +781,75 @@ async function main() {
     });
     assert.strictEqual(bigGlobal.status, 413, JSON.stringify(bigGlobal.payload));
     assert.strictEqual(bigGlobal.payload?.reason, 'global_payload_too_large');
+
+    let snapshotSlotHeadRevisionId = restoredSlot.payload.revisionId;
+    let snapshotGlobalHeadRevisionId = restoredGlobal.payload.revisionId;
+    for (let index = 0; index < 10; index += 1) {
+      const snapshotSlotPayload = {
+        protocolVersion: PROTOCOL_VERSION,
+        slotIndex: 0,
+        baseRevisionId: snapshotSlotHeadRevisionId,
+        mutationId: `mut-snapshot-slot-${String(index).padStart(4, '0')}`,
+        saveData: {
+          marker: `snapshot-slot-${index}`,
+          blob: String(index).repeat(48 * 1024)
+        },
+        saveTime: Date.now() + 1000 + index
+      };
+      const snapshotGlobalPayload = {
+        protocolVersion: PROTOCOL_VERSION,
+        baseRevisionId: snapshotGlobalHeadRevisionId,
+        mutationId: `mut-snapshot-global-${String(index).padStart(4, '0')}`,
+        globalData: {
+          marker: `snapshot-global-${index}`,
+          blob: String(index).repeat(24 * 1024)
+        },
+        globalUpdatedAt: Date.now() + 2000 + index
+      };
+      const slotWritePromise = request('/api/saves', {
+        method: 'POST',
+        token: primary.token,
+        body: {
+          ...snapshotSlotPayload,
+          ...signSessionPayload(snapshotSlotPayload, primary.token, `snapshot-slot-${index}`)
+        }
+      });
+      const globalWritePromise = request('/api/user/global', {
+        method: 'POST',
+        token: primary.token,
+        body: {
+          ...snapshotGlobalPayload,
+          ...signSessionPayload(snapshotGlobalPayload, primary.token, `snapshot-global-${index}`)
+        }
+      });
+      const concurrentReadPromises = Array.from({ length: 4 }, () => Promise.all([
+        request('/api/saves', { token: primary.token }),
+        request('/api/user/global', { token: primary.token })
+      ]));
+      const [snapshotSlotWrite, snapshotGlobalWrite, ...concurrentReads] = await Promise.all([
+        slotWritePromise,
+        globalWritePromise,
+        ...concurrentReadPromises
+      ]);
+      assert.strictEqual(snapshotSlotWrite.status, 200, JSON.stringify(snapshotSlotWrite.payload));
+      assert.strictEqual(snapshotGlobalWrite.status, 200, JSON.stringify(snapshotGlobalWrite.payload));
+      snapshotSlotHeadRevisionId = snapshotSlotWrite.payload?.revisionId;
+      snapshotGlobalHeadRevisionId = snapshotGlobalWrite.payload?.revisionId;
+
+      concurrentReads.forEach(([slotRead, concurrentGlobalRead], readerIndex) => {
+        assertSlotSnapshot(slotRead, 0, `concurrent slot snapshot ${index}.${readerIndex}`);
+        assertGlobalSnapshot(concurrentGlobalRead, `concurrent global snapshot ${index}.${readerIndex}`);
+      });
+
+      const [latestSlotRead, latestGlobalRead] = await Promise.all([
+        request('/api/saves', { token: primary.token }),
+        request('/api/user/global', { token: primary.token })
+      ]);
+      const latestSlot = assertSlotSnapshot(latestSlotRead, 0, `latest slot snapshot ${index}`);
+      const latestGlobal = assertGlobalSnapshot(latestGlobalRead, `latest global snapshot ${index}`);
+      assert.strictEqual(latestSlot.revisionId, snapshotSlotHeadRevisionId, 'slot read should expose the committed head');
+      assert.strictEqual(latestGlobal.revisionId, snapshotGlobalHeadRevisionId, 'global read should expose the committed head');
+    }
 
     const missingOps = await request('/api/saves/ops/overview');
     assert.strictEqual(missingOps.status, 404);

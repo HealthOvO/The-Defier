@@ -1,7 +1,11 @@
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
-const { verifyRequestIntegrity } = require('../utils/hmac');
-const { asyncHandler, getSignedBusinessPayload, requireOpsToken } = require('./route-helpers');
+const {
+    asyncHandler,
+    getSignedBusinessPayload,
+    requireOpsToken,
+    requireSignedPayload
+} = require('./route-helpers');
 const {
     claimRelayExpeditionLeg,
     claimRelayExpeditionReward,
@@ -13,25 +17,10 @@ const {
 } = require('../relay-expedition/service');
 
 const router = express.Router();
-
-function requireSignedPayload(req, res, payload, route) {
-    const signedRoute = `${String(req.method || '').toUpperCase()} ${req.baseUrl}${req.path}`;
-    const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {
-        route: signedRoute,
-        userId: req.user && req.user.id,
-        sessionToken: req.authToken,
-        signatureMode: req.body && req.body.signatureMode
-    });
-    if (!integrity.ok || integrity.skipped || integrity.mode !== 'session-v2') {
-        res.status(integrity.ok ? 400 : integrity.status).json({
-            success: false,
-            reason: integrity.ok ? (integrity.skipped ? 'missing-signature' : 'route-bound-signature-required') : integrity.reason,
-            message: integrity.ok ? (integrity.skipped ? '缺少完整性签名' : '同道远征操作需要绑定请求路径的会话签名') : integrity.message
-        });
-        return false;
-    }
-    return true;
-}
+const SIGNATURE_OPTIONS = {
+    requiredMode: 'session-v2',
+    modeMismatchMessage: '同道远征操作需要绑定请求路径的会话签名'
+};
 
 router.get('/current', authenticate, asyncHandler(async (req, res) => {
     res.json(await getCurrentRelayExpedition(req.user.id));
@@ -39,19 +28,19 @@ router.get('/current', authenticate, asyncHandler(async (req, res) => {
 
 router.post('/sessions', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/relay-expeditions/sessions')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await createRelayExpeditionSession(req.user.id, payload));
 }));
 
 router.post('/legs/claim', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/relay-expeditions/legs/claim')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await claimRelayExpeditionLeg(req.user.id, payload));
 }));
 
 router.post('/baton/pass', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/relay-expeditions/baton/pass')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await passRelayExpeditionBaton(req.user.id, payload));
 }));
 
@@ -65,7 +54,7 @@ router.post('/legs/:legId/project', authenticate, asyncHandler(async (req, res) 
             message: '接力棒次与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/relay-expeditions/legs/:legId/project')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await projectRelayExpeditionLeg(req.user.id, legId, payload));
 }));
 
@@ -79,7 +68,7 @@ router.post('/rewards/:milestoneId/claim', authenticate, asyncHandler(async (req
             message: '里程碑与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/relay-expeditions/rewards/:milestoneId/claim')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await claimRelayExpeditionReward(req.user.id, milestoneId, payload));
 }));
 

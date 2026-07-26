@@ -428,32 +428,46 @@ function makeWriteReceipt(scope, revisionRecord, { protocolVersion = null, skipp
     };
 }
 
-async function getHeadMetadataMap(userId) {
+async function listSlotSnapshots(userId) {
     return withReadConnection(async (connection) => {
-        const rows = await dbAll(
+        return dbAll(
             connection,
-            `SELECT entity_key, slot_index, head_revision_id, head_revision_number, content_hash, head_updated_at
-             FROM cloud_state_heads
-             WHERE user_id = ?`,
+            `SELECT
+                s.slot_index AS slotIndex,
+                s.save_data AS saveData,
+                s.save_time AS saveTime,
+                h.head_revision_id AS revisionId,
+                h.head_revision_number AS revisionNumber,
+                h.content_hash AS contentHash,
+                h.head_updated_at AS headUpdatedAt
+             FROM game_saves s
+             LEFT JOIN cloud_state_heads h
+               ON h.user_id = s.user_id
+              AND h.entity_key = 'slot:' || CAST(s.slot_index AS TEXT)
+             WHERE s.user_id = ?
+             ORDER BY s.slot_index ASC`,
             [userId]
         );
-        const map = new Map();
-        for (const row of rows) {
-            map.set(row.entity_key, {
-                revisionId: row.head_revision_id,
-                revisionNumber: Number(row.head_revision_number) || 0,
-                contentHash: row.content_hash,
-                headUpdatedAt: Number(row.head_updated_at) || 0,
-                slotIndex: row.slot_index === null || row.slot_index === undefined ? null : Number(row.slot_index)
-            });
-        }
-        return map;
     });
 }
 
-async function getGlobalHeadMetadata(userId) {
-    const metadataMap = await getHeadMetadataMap(userId);
-    return metadataMap.get(CLOUD_STATE_ENTITY_GLOBAL) || null;
+async function getGlobalSnapshot(userId) {
+    return withReadConnection((connection) => dbGet(
+        connection,
+        `SELECT
+            u.global_data AS globalData,
+            u.global_updated_at AS globalUpdatedAt,
+            h.head_revision_id AS revisionId,
+            h.head_revision_number AS revisionNumber,
+            h.content_hash AS contentHash,
+            h.head_updated_at AS headUpdatedAt
+         FROM users u
+         LEFT JOIN cloud_state_heads h
+           ON h.user_id = u.id
+          AND h.entity_key = ?
+         WHERE u.id = ?`,
+        [CLOUD_STATE_ENTITY_GLOBAL, userId]
+    ));
 }
 
 async function legacyWriteSlot(userId, { slotIndex, saveData, saveTime }) {
@@ -860,12 +874,12 @@ async function getOpsOverview() {
 
 module.exports = {
     CLOUD_STATE_PROTOCOL_VERSION,
-    getGlobalHeadMetadata,
-    getHeadMetadataMap,
+    getGlobalSnapshot,
     getOpsOverview,
     legacyWriteGlobal,
     legacyWriteSlot,
     listGlobalHistory,
+    listSlotSnapshots,
     listSlotHistory,
     restoreGlobal,
     restoreSlot,

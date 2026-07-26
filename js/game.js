@@ -739,7 +739,7 @@ export class Game {
       AuthService.init();
       this.checkLoginStatus();
     }
-    this.initCollection();
+    this.initializeCollectionHubRuntime();
     this.initDynamicBackground();
     this.loadGameResult = this.automationBootConfig ? false : this.loadGame();
 

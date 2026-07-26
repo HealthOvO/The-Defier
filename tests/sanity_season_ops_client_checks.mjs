@@ -152,6 +152,7 @@ try {
   assert.equal(requestCalls.at(-1).pathname, '/api/season-ops/store/purchases');
   assert.equal(requestCalls.at(-1).options.method, 'POST');
   assert.equal(requestCalls.at(-1).options.authToken, 'season-client-token-a-32-characters');
+  assert.equal(requestCalls.at(-1).options.idempotencyKey, 'season-client-mutation-0001');
   assert.deepEqual(signedPayloads.at(-1), {
     protocolVersion: 'season-ops-v1',
     seasonId: 's1-genesis',

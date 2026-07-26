@@ -18,6 +18,7 @@ export const BackendClient = {
   initError: null,
   cloudEnabled: false,
   currentUser: null,
+  missingConfigWarningShown: false,
   NETWORK_RETRY: 2,
   REQUEST_TIMEOUT_MS: 12000,
   getRootConfig() {
@@ -372,28 +373,63 @@ export const BackendClient = {
     return true;
   },
   async runWithTimeout(task, timeoutMs = this.REQUEST_TIMEOUT_MS) {
-    return await Promise.race([Promise.resolve().then(task), new Promise((_, reject) => {
-      setTimeout(() => reject(this.createError('network-timeout')), timeoutMs);
-    })]);
+    let timeoutId = null;
+    try {
+      return await Promise.race([Promise.resolve().then(task), new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(this.createError('network-timeout')), timeoutMs);
+      })]);
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    }
+  },
+  createAbortError(signal = null) {
+    const reason = signal && signal.reason;
+    if (reason instanceof Error) return reason;
+    const error = this.createError(typeof reason === 'string' && reason ? reason : 'request-aborted');
+    error.name = 'AbortError';
+    return error;
   },
   shouldRetry(error) {
     if (!error) return false;
+    if (String(error.name || '').toLowerCase() === 'aborterror') return false;
     const code = Number(error.code);
     const message = String(error.message || '').toLowerCase();
-    if ([100, 101, 408, 429, 500, 502, 503, 504].includes(code)) return true;
+    if (Number.isFinite(code) && code > 0) {
+      return [100, 101, 408, 429, 500, 502, 503, 504].includes(code);
+    }
     return message.includes('timeout') || message.includes('network') || message.includes('fetch');
   },
-  async withRetry(task, retries = this.NETWORK_RETRY) {
+  async withRetry(task, retries = this.NETWORK_RETRY, { signal = null } = {}) {
+    const maxRetries = Math.max(0, Math.floor(Number(retries) || 0));
     let lastError = null;
-    for (let i = 0; i <= retries; i++) {
+    for (let i = 0; i <= maxRetries; i++) {
+      if (signal && signal.aborted) throw this.createAbortError(signal);
       try {
-        return await task();
+        return await task(i);
       } catch (error) {
         lastError = error;
-        if (i === retries || !this.shouldRetry(error)) {
+        if ((signal && signal.aborted) || i === maxRetries || !this.shouldRetry(error)) {
           throw error;
         }
-        await new Promise(resolve => setTimeout(resolve, 300 * (i + 1)));
+        const delayMs = 300 * (i + 1);
+        if (!signal) {
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+          continue;
+        }
+        await new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (callback) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(delayId);
+            signal.removeEventListener('abort', handleAbort);
+            callback();
+          };
+          const handleAbort = () => finish(() => reject(this.createAbortError(signal)));
+          const delayId = setTimeout(() => finish(resolve), delayMs);
+          signal.addEventListener('abort', handleAbort, { once: true });
+          if (signal.aborted) handleAbort();
+        });
       }
     }
     throw lastError;
@@ -403,7 +439,10 @@ export const BackendClient = {
     this.cloudEnabled = false;
     const config = this.getServerConfig();
     if (!config || !config.baseUrl) {
-      console.warn('Server config missing. Cloud features disabled.');
+      if (!this.missingConfigWarningShown) {
+        console.warn('Server config missing. Cloud features disabled.');
+        this.missingConfigWarningShown = true;
+      }
       this.initError = '服务器配置缺失';
       this.isInitialized = false;
       this.currentUser = null;
@@ -412,6 +451,7 @@ export const BackendClient = {
         message: this.initError
       };
     }
+    this.missingConfigWarningShown = false;
     const session = this.loadServerSession();
     this.provider = 'server';
     this.cloudEnabled = true;
@@ -437,10 +477,24 @@ export const BackendClient = {
     method = 'GET',
     data,
     auth = true,
-    authToken = ''
+    authToken = '',
+    signal = null,
+    timeoutMs,
+    idempotencyKey = '',
+    retryable = false
   } = {}) {
     const config = this.getServerConfig();
     if (!config) throw this.createError('服务器地址配置缺失');
+    const requestMethod = String(method || 'GET').trim().toUpperCase() || 'GET';
+    const serializedBody = data === undefined ? undefined : JSON.stringify(data);
+    const requestTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) >= 0
+      ? Number(timeoutMs)
+      : this.REQUEST_TIMEOUT_MS;
+    const hasIdempotencyKey = typeof idempotencyKey === 'string' && idempotencyKey.trim().length > 0;
+    const canRetry = ['GET', 'HEAD', 'OPTIONS'].includes(requestMethod)
+      || retryable === true
+      || hasIdempotencyKey;
+    const retries = canRetry ? this.NETWORK_RETRY : 0;
     const headers = {
       'Content-Type': 'application/json'
     };
@@ -449,37 +503,94 @@ export const BackendClient = {
     if (auth && requestAuthToken) {
       headers.Authorization = `Bearer ${requestAuthToken}`;
     }
-    const response = await this.withRetry(() => this.runWithTimeout(async () => {
-      const res = await fetch(`${config.baseUrl}${path}`, {
-        method,
-        headers,
-        body: data === undefined ? undefined : JSON.stringify(data)
+    return await this.withRetry(async () => {
+      if (signal && signal.aborted) throw this.createAbortError(signal);
+      const AbortControllerClass = typeof AbortController === 'function' ? AbortController : null;
+      const controller = AbortControllerClass ? new AbortControllerClass() : null;
+      let timeoutError = null;
+      let abortedByExternalSignal = false;
+      let rejectAttempt = null;
+      const abortPromise = new Promise((_, reject) => {
+        rejectAttempt = reject;
       });
-      return res;
-    }));
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      payload = null;
-    }
-    if (auth && response && response.status === 401 && requestAuthToken) {
-      this.expireServerSession(requestAuthToken);
-    }
-    if (response && response.ok) {
-      return payload;
-    } else {
-      const errMsg = payload && payload.message ? payload.message : `HTTP ${response ? response.status : 'unknown'}`;
-      const extra = payload && typeof payload === 'object'
-        ? {
-          reason: payload.reason,
-          status: payload.status,
-          friendlySeries: payload.friendlySeries,
-          payload
+      const rejectAbortedAttempt = () => {
+        if (timeoutError) {
+          rejectAttempt(timeoutError);
+          return;
         }
-        : null;
-      throw this.createError(errMsg, response ? response.status : 0, extra);
-    }
+        rejectAttempt(abortedByExternalSignal
+          ? this.createAbortError(signal)
+          : this.createAbortError(controller && controller.signal));
+      };
+      const handleExternalAbort = () => {
+        abortedByExternalSignal = true;
+        rejectAbortedAttempt();
+        if (controller && !controller.signal.aborted) controller.abort(signal && signal.reason);
+      };
+      if (signal && typeof signal.addEventListener === 'function') {
+        signal.addEventListener('abort', handleExternalAbort, { once: true });
+        if (signal.aborted) handleExternalAbort();
+      }
+      const getAttemptAbortError = () => {
+        if (timeoutError) return timeoutError;
+        if (abortedByExternalSignal) return this.createAbortError(signal);
+        return this.createAbortError(controller && controller.signal);
+      };
+      const timeoutId = setTimeout(() => {
+        timeoutError = this.createError('network-timeout');
+        // Without AbortController, retrying a timed-out request would overlap
+        // the still-running attempt. Fail once instead of duplicating traffic.
+        timeoutError.name = controller ? 'TimeoutError' : 'AbortError';
+        rejectAbortedAttempt();
+        if (controller && !controller.signal.aborted) controller.abort(timeoutError);
+      }, requestTimeoutMs);
+      try {
+        const fetchOptions = {
+          method: requestMethod,
+          headers,
+          body: serializedBody
+        };
+        if (controller) fetchOptions.signal = controller.signal;
+        const response = await Promise.race([
+          fetch(`${config.baseUrl}${path}`, fetchOptions),
+          abortPromise
+        ]);
+        let payload = null;
+        try {
+          payload = await Promise.race([
+            response && typeof response.json === 'function' ? response.json() : Promise.resolve(null),
+            abortPromise
+          ]);
+        } catch (error) {
+          if (timeoutError || abortedByExternalSignal || (controller && controller.signal.aborted)) {
+            throw getAttemptAbortError();
+          }
+          if (this.shouldRetry(error)) throw error;
+          payload = null;
+        }
+        if (auth && response && response.status === 401 && requestAuthToken) {
+          this.expireServerSession(requestAuthToken);
+        }
+        if (response && response.ok) {
+          return payload;
+        }
+        const errMsg = payload && payload.message ? payload.message : `HTTP ${response ? response.status : 'unknown'}`;
+        const extra = payload && typeof payload === 'object'
+          ? {
+            reason: payload.reason,
+            status: payload.status,
+            friendlySeries: payload.friendlySeries,
+            payload
+          }
+          : null;
+        throw this.createError(errMsg, response ? response.status : 0, extra);
+      } finally {
+        clearTimeout(timeoutId);
+        if (signal && typeof signal.removeEventListener === 'function') {
+          signal.removeEventListener('abort', handleExternalAbort);
+        }
+      }
+    }, retries, { signal });
   },
   async register(username, password) {
     if (!this.ensureReady()) {
@@ -604,6 +715,7 @@ export const BackendClient = {
       const result = await this.requestServer(this.getServerConfig().savePathPrefix, {
         method: 'POST',
         authToken: sessionSnapshot.sessionToken,
+        idempotencyKey: mutationId,
         data: {
           ...signedPayload,
           ...integrityResult.integrity
@@ -711,6 +823,7 @@ export const BackendClient = {
       const result = await this.requestServer(`${this.getServerConfig().userPathPrefix}/global`, {
         method: 'POST',
         authToken: sessionSnapshot.sessionToken,
+        idempotencyKey: mutationId,
         data: {
           ...signedPayload,
           ...integrityResult.integrity
@@ -837,6 +950,7 @@ export const BackendClient = {
       const result = await this.requestServer(`${this.getServerConfig().savePathPrefix}/slots/${encodeURIComponent(slot)}/restore`, {
         method: 'POST',
         authToken: sessionSnapshot.sessionToken,
+        idempotencyKey: mutationId,
         data: {
           ...signedPayload,
           ...integrityResult.integrity
@@ -927,6 +1041,7 @@ export const BackendClient = {
       const result = await this.requestServer(`${this.getServerConfig().userPathPrefix}/global/restore`, {
         method: 'POST',
         authToken: sessionSnapshot.sessionToken,
+        idempotencyKey: mutationId,
         data: {
           ...signedPayload,
           ...integrityResult.integrity
@@ -2908,6 +3023,7 @@ export const BackendClient = {
       const result = await this.requestServer(`${this.getSeasonOpsPathPrefix()}/store/purchases`, {
         method: 'POST',
         authToken: session.sessionToken,
+        idempotencyKey: payload.mutationId,
         data: {
           ...payload,
           ...integrity.integrity

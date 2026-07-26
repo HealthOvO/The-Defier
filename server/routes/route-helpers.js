@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { verifyRequestIntegrity } = require('../utils/hmac');
 
 function asyncHandler(handler) {
     return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
@@ -10,6 +11,55 @@ function getSignedBusinessPayload(body) {
     delete source.signature;
     delete source.signatureMode;
     return source;
+}
+
+function getSignedRequestRoute(req) {
+    const method = String(req && req.method || '').toUpperCase();
+    const baseUrl = String(req && req.baseUrl || '');
+    const pathname = String(req && req.path || '');
+    return `${method} ${baseUrl}${pathname}`;
+}
+
+function requireSignedPayload(req, res, payload, {
+    route = getSignedRequestRoute(req),
+    requiredMode,
+    missingSignatureMessage = '缺少完整性签名',
+    modeMismatchMessage = '请求需要绑定请求路径的会话签名',
+    includeRequestId = false
+} = {}) {
+    const integrity = verifyRequestIntegrity(
+        JSON.stringify(payload),
+        req.body && req.body.salt,
+        req.body && req.body.signature,
+        {
+            route,
+            userId: req.user && req.user.id,
+            sessionToken: req.authToken,
+            signatureMode: req.body && req.body.signatureMode
+        }
+    );
+    const modeMismatch = integrity.ok
+        && !integrity.skipped
+        && requiredMode
+        && integrity.mode !== requiredMode;
+    if (integrity.ok && !integrity.skipped && !modeMismatch) {
+        return true;
+    }
+
+    const response = {
+        success: false,
+        reason: integrity.ok
+            ? (integrity.skipped ? 'missing-signature' : 'route-bound-signature-required')
+            : integrity.reason,
+        message: integrity.ok
+            ? (integrity.skipped ? missingSignatureMessage : modeMismatchMessage)
+            : integrity.message
+    };
+    if (includeRequestId) {
+        response.requestId = req.requestId;
+    }
+    res.status(integrity.ok ? 400 : integrity.status).json(response);
+    return false;
 }
 
 function getOpsToken() {
@@ -41,5 +91,7 @@ function requireOpsToken(req, res, next) {
 module.exports = {
     asyncHandler,
     getSignedBusinessPayload,
+    getSignedRequestRoute,
+    requireSignedPayload,
     requireOpsToken
 };

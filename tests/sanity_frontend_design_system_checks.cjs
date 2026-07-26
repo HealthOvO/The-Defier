@@ -2,8 +2,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const nodeCheckManifest = require('./node-check-manifest.cjs');
+
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
+const nodeGateIncludes = (needle) => nodeCheckManifest.includes(`tests/${needle}`);
 
 const designSystemCss = read('css/design-system.css');
 const frontendUpgradeCss = read('css/frontend-upgrade.css');
@@ -22,7 +25,6 @@ const shopView = read('js/views/ShopView.js');
 const uiGalleryAudit = read('tests/browser_ui_gallery_audit.mjs');
 const automationBootAudit = read('tests/browser_automation_boot_audit.mjs');
 const releaseCoverageChecks = read('tests/sanity_release_gate_coverage_checks.cjs');
-const runNodeChecks = read('tests/run_node_checks.sh');
 
 [
   '--fd-space-1',
@@ -208,7 +210,7 @@ assert.ok(frontendUpgradeCss.includes('.runtime-load-status'), 'runtime loading 
   'fdSurfaceChecks',
 ].forEach((needle) => {
   assert.ok(
-    releaseCoverageChecks.includes(needle) || runNodeChecks.includes(needle),
+    releaseCoverageChecks.includes(needle) || nodeGateIncludes(needle),
     `release/node gate should pin design-system coverage marker: ${needle}`,
   );
 });

@@ -1,9 +1,8 @@
 const crypto = require('node:crypto');
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
-const { verifyRequestIntegrity } = require('../utils/hmac');
 const { getStatus: getProgressionStatus } = require('../progression/service');
-const { asyncHandler } = require('./route-helpers');
+const { asyncHandler, requireSignedPayload } = require('./route-helpers');
 const {
     createLeaderboardSnapshot,
     getDashboard,
@@ -17,24 +16,6 @@ const {
 } = require('../season-ops/service');
 
 const router = express.Router();
-
-function requireSignedPayload(req, res, payload, route) {
-    const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {
-        route,
-        userId: req.user && req.user.id,
-        sessionToken: req.authToken,
-        signatureMode: req.body && req.body.signatureMode
-    });
-    if (!integrity.ok || integrity.skipped) {
-        res.status(integrity.ok ? 400 : integrity.status).json({
-            success: false,
-            reason: integrity.ok ? 'missing-signature' : integrity.reason,
-            message: integrity.ok ? '缺少完整性签名' : integrity.message
-        });
-        return false;
-    }
-    return true;
-}
 
 function getOpsToken() {
     return String(process.env.DEFIER_OPS_TOKEN || '').trim();
@@ -122,7 +103,9 @@ router.post('/store/purchases', authenticate, asyncHandler(async (req, res) => {
         offerId: String(req.body && req.body.offerId || '').trim(),
         mutationId: String(req.body && req.body.mutationId || '').trim()
     };
-    if (!requireSignedPayload(req, res, payload, 'POST /api/season-ops/store/purchases')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/season-ops/store/purchases'
+    })) return;
     res.json(await purchaseOffer(req.user.id, payload));
 }));
 

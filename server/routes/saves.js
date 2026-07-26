@@ -1,6 +1,5 @@
 const crypto = require('node:crypto');
 const express = require('express');
-const { db } = require('../db/database');
 const { authenticate } = require('../middleware/auth');
 const { verifyRequestIntegrity } = require('../utils/hmac');
 const { asyncHandler } = require('./route-helpers');
@@ -10,12 +9,12 @@ const {
     makeError
 } = require('../cloud-state/common');
 const {
-    getGlobalHeadMetadata,
-    getHeadMetadataMap,
+    getGlobalSnapshot,
     getOpsOverview,
     legacyWriteGlobal,
     legacyWriteSlot,
     listGlobalHistory,
+    listSlotSnapshots,
     listSlotHistory,
     restoreGlobal,
     restoreSlot,
@@ -24,24 +23,6 @@ const {
 } = require('../cloud-state/service');
 
 const router = express.Router();
-
-function dbGet(sql, params = []) {
-    return new Promise((resolve, reject) => {
-        db.get(sql, params, (error, row) => {
-            if (error) reject(error);
-            else resolve(row || null);
-        });
-    });
-}
-
-function dbAll(sql, params = []) {
-    return new Promise((resolve, reject) => {
-        db.all(sql, params, (error, rows) => {
-            if (error) reject(error);
-            else resolve(rows || []);
-        });
-    });
-}
 
 function tokensEqual(left, right) {
     const leftBuffer = Buffer.from(String(left || ''));
@@ -228,27 +209,18 @@ router.post('/', authenticate, asyncHandler(async (req, res) => {
 }));
 
 router.get('/', authenticate, asyncHandler(async (req, res) => {
-    const [rows, headMap] = await Promise.all([
-        dbAll(
-            `SELECT slot_index AS slotIndex, save_data AS saveData, save_time AS saveTime
-             FROM game_saves
-             WHERE user_id = ?
-             ORDER BY slot_index ASC`,
-            [req.user.id]
-        ),
-        getHeadMetadataMap(req.user.id)
-    ]);
+    const rows = await listSlotSnapshots(req.user.id);
     const data = rows.map((row) => {
         const saveData = parseMaybeJson(row.saveData);
-        const metadata = headMap.get(`slot:${Number(row.slotIndex)}`);
+        const hasHead = Boolean(row.revisionId);
         return {
             slotIndex: Number(row.slotIndex),
             saveData,
             saveTime: Number(row.saveTime) || 0,
-            revisionId: metadata ? metadata.revisionId : null,
-            revisionNumber: metadata ? metadata.revisionNumber : null,
-            contentHash: metadata ? metadata.contentHash : null,
-            headUpdatedAt: metadata ? metadata.headUpdatedAt : null
+            revisionId: hasHead ? row.revisionId : null,
+            revisionNumber: hasHead ? Number(row.revisionNumber) || 0 : null,
+            contentHash: hasHead ? row.contentHash : null,
+            headUpdatedAt: hasHead ? Number(row.headUpdatedAt) || 0 : null
         };
     });
     res.json({ success: true, data });
@@ -284,24 +256,17 @@ router.post('/global', authenticate, asyncHandler(async (req, res) => {
 }));
 
 router.get('/global', authenticate, asyncHandler(async (req, res) => {
-    const [row, metadata] = await Promise.all([
-        dbGet(
-            `SELECT global_data, global_updated_at
-             FROM users
-             WHERE id = ?`,
-            [req.user.id]
-        ),
-        getGlobalHeadMetadata(req.user.id)
-    ]);
-    const data = row && row.global_data ? parseMaybeJson(row.global_data) : null;
+    const row = await getGlobalSnapshot(req.user.id);
+    const hasHead = Boolean(row && row.revisionId);
+    const data = row && row.globalData ? parseMaybeJson(row.globalData) : null;
     res.json({
         success: true,
         data,
-        globalUpdatedAt: row && row.global_updated_at ? Number(row.global_updated_at) : 0,
-        revisionId: metadata ? metadata.revisionId : null,
-        revisionNumber: metadata ? metadata.revisionNumber : null,
-        contentHash: metadata ? metadata.contentHash : null,
-        headUpdatedAt: metadata ? metadata.headUpdatedAt : null
+        globalUpdatedAt: row && row.globalUpdatedAt ? Number(row.globalUpdatedAt) : 0,
+        revisionId: hasHead ? row.revisionId : null,
+        revisionNumber: hasHead ? Number(row.revisionNumber) || 0 : null,
+        contentHash: hasHead ? row.contentHash : null,
+        headUpdatedAt: hasHead ? Number(row.headUpdatedAt) || 0 : null
     });
 }));
 

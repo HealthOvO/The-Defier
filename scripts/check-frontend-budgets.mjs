@@ -79,6 +79,7 @@ for (const asset of entryAssets) {
 }
 
 const requiredDynamicEntries = [
+  'js/views/CollectionHubView.js',
   'js/core/challenge_hub.js',
   'js/scenes/pvp-scene.js',
   'js/views/SeasonOpsView.js',
@@ -86,7 +87,9 @@ const requiredDynamicEntries = [
   'js/views/SocialView.js',
 ];
 for (const source of requiredDynamicEntries) {
-  if (!manifest[source]?.isDynamicEntry) failures.push(`${source} is not a dynamic entry`);
+  const chunk = manifest[source];
+  if (!chunk?.isDynamicEntry) failures.push(`${source} is not a dynamic entry`);
+  if (chunk?.file && eagerJsFiles.includes(chunk.file)) failures.push(`${source} is still eager-loaded`);
 }
 const requiredDeferredStyles = [
   'css/pvp.css',

@@ -6415,6 +6415,76 @@ input:checked+.seal-slider .seal-face.on {
         display: none;
     }
 
+    #pvp-screen .jade-slip-row {
+        grid-template-columns: 32px 44px minmax(0, 1fr) 58px;
+        column-gap: 6px;
+        min-height: 88px;
+        height: auto;
+        margin-bottom: 10px;
+        padding: 10px 8px;
+    }
+
+    #pvp-screen .rank-index {
+        font-size: 1.8rem;
+    }
+
+    #pvp-screen .jade-slip-row.rank-1 .rank-index {
+        font-size: 2.15rem;
+    }
+
+    #pvp-screen .rank-avatar-container {
+        width: 44px;
+        height: 44px;
+    }
+
+    #pvp-screen .rank-avatar {
+        width: 40px;
+        height: 40px;
+        font-size: 1.1rem;
+    }
+
+    #pvp-screen .rank-aura {
+        inset: -4px;
+    }
+
+    #pvp-screen .rank-info {
+        gap: 3px;
+        padding-left: 0;
+    }
+
+    #pvp-screen .rank-name {
+        overflow: hidden;
+        font-size: 0.98rem;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    #pvp-screen .rank-meta-strip {
+        min-width: 0;
+        flex-wrap: nowrap;
+        gap: 3px;
+        overflow: hidden;
+    }
+
+    #pvp-screen .rank-realm-badge,
+    #pvp-screen .rank-risk-chip {
+        padding: 2px 5px;
+        font-size: 0.62rem;
+    }
+
+    #pvp-screen .rank-risk-chip.axis {
+        display: none;
+    }
+
+    #pvp-screen .rank-risk-note {
+        font-size: 0.67rem;
+    }
+
+    #pvp-screen .rank-score-display {
+        font-size: 1.15rem;
+        letter-spacing: 1px;
+    }
+
     #pvp-screen #tab-live .pvp-live-loadout-presets {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));

@@ -1,7 +1,11 @@
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
-const { verifyRequestIntegrity } = require('../utils/hmac');
-const { asyncHandler, getSignedBusinessPayload, requireOpsToken } = require('./route-helpers');
+const {
+    asyncHandler,
+    getSignedBusinessPayload,
+    requireOpsToken,
+    requireSignedPayload
+} = require('./route-helpers');
 const {
     claimWorldRiftDirective,
     claimWorldRiftReward,
@@ -14,25 +18,10 @@ const {
 } = require('../world-rift/service');
 
 const router = express.Router();
-
-function requireSignedPayload(req, res, payload) {
-    const signedRoute = `${String(req.method || '').toUpperCase()} ${req.baseUrl}${req.path}`;
-    const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {
-        route: signedRoute,
-        userId: req.user && req.user.id,
-        sessionToken: req.authToken,
-        signatureMode: req.body && req.body.signatureMode
-    });
-    if (!integrity.ok || integrity.skipped || integrity.mode !== 'session-v2') {
-        res.status(integrity.ok ? 400 : integrity.status).json({
-            success: false,
-            reason: integrity.ok ? (integrity.skipped ? 'missing-signature' : 'route-bound-signature-required') : integrity.reason,
-            message: integrity.ok ? (integrity.skipped ? '缺少完整性签名' : '天穹裂隙操作需要绑定请求路径的会话签名') : integrity.message
-        });
-        return false;
-    }
-    return true;
-}
+const SIGNATURE_OPTIONS = {
+    requiredMode: 'session-v2',
+    modeMismatchMessage: '天穹裂隙操作需要绑定请求路径的会话签名'
+};
 
 router.get('/current', authenticate, asyncHandler(async (req, res) => {
     res.json(await getCurrentWorldRift(req.user.id));
@@ -40,13 +29,13 @@ router.get('/current', authenticate, asyncHandler(async (req, res) => {
 
 router.post('/attempts', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload)) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await startWorldRiftAttempt(req.user.id, payload));
 }));
 
 router.post('/contributions', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload)) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await submitWorldRiftContribution(req.user.id, payload));
 }));
 
@@ -60,7 +49,7 @@ router.post('/rewards/:milestoneId/claim', authenticate, asyncHandler(async (req
             message: '里程碑与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload)) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await claimWorldRiftReward(req.user.id, milestoneId, payload));
 }));
 
@@ -74,7 +63,7 @@ router.post('/directives/:directiveId/claim', authenticate, asyncHandler(async (
             message: '战役指令与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload)) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await claimWorldRiftDirective(req.user.id, directiveId, payload));
 }));
 

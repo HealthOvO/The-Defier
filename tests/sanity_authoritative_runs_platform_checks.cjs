@@ -28,7 +28,6 @@ const DB_PATH = process.env.AUTHORITATIVE_RUNS_PLATFORM_TEST_DB_PATH
 const JWT_SECRET = 'authoritative-runs-platform-jwt-secret';
 const HMAC_SECRET = 'authoritative-runs-platform-hmac-secret';
 const OPS_TOKEN = 'authoritative-runs-platform-ops-token';
-const BLOCK_CARDS = new Set(['guard', 'iron_mandate']);
 const TERMINAL_PHASES = new Set(['completed', 'defeated', 'abandoned']);
 const RELAY_RUN_TTL_MS = 2 * 60 * 60 * 1000;
 
@@ -47,6 +46,15 @@ const {
   createInitialState,
   projectState
 } = require('../server/progression/authoritative-runs/engine');
+const {
+  chooseLowestRiskRoute,
+  createBattleCommandChooser
+} = require('./helpers/authoritative-run-driver.cjs');
+
+const chooseBattleCommand = createBattleCommandChooser({
+  blockCardIds: ['guard', 'iron_mandate'],
+  damageCardIds: ['sealbreaker', 'ember_riposte', 'sky_pierce', 'strike', 'fracture', 'life_siphon']
+});
 
 function loadAuthoritativeRunsService() {
   const target = require.resolve('../server/progression/authoritative-runs/service');
@@ -264,7 +272,7 @@ function chooseCommandFromProjection(projection) {
     throw new Error('projection is required to choose a command');
   }
   if (projection.phase === 'route') {
-    return ['select_node', { nodeId: projection.route.choices[0].nodeId }];
+    return chooseLowestRiskRoute(projection);
   }
   if (projection.phase === 'reward') {
     const hpPercent = projection.player.maxHp > 0
@@ -285,19 +293,7 @@ function chooseCommandFromProjection(projection) {
   if (projection.phase !== 'battle') {
     throw new Error(`unsupported projection phase for driver: ${projection.phase}`);
   }
-  const incomingDamage = Number(projection.battle?.enemy?.intent?.amount || 0);
-  const cards = projection.player.hand.slice().sort((left, right) => {
-    const leftBlocks = BLOCK_CARDS.has(left.cardId) ? 1 : 0;
-    const rightBlocks = BLOCK_CARDS.has(right.cardId) ? 1 : 0;
-    const defenseOrder = incomingDamage > projection.player.block
-      ? rightBlocks - leftBlocks
-      : leftBlocks - rightBlocks;
-    return defenseOrder || right.cost - left.cost || left.instanceId.localeCompare(right.instanceId);
-  });
-  const card = cards.find(entry => entry.cost <= projection.player.energy);
-  return card
-    ? ['play_card', { cardInstanceId: card.instanceId }]
-    : ['end_turn', {}];
+  return chooseBattleCommand(projection);
 }
 
 async function persistLegacyCompletedRun(userId, contentVersion) {
@@ -864,8 +860,10 @@ async function main() {
     });
     expectReason(strictActionPayload, 400, 'invalid_action_payload');
 
-    const challengeSelectNodeId = challengeRun.projection.route.choices[0].nodeId;
-    const challengeAltNodeId = challengeRun.projection.route.choices[1].nodeId;
+    const [, challengeSelectPayload] = chooseLowestRiskRoute(challengeRun.projection);
+    const challengeSelectNodeId = challengeSelectPayload.nodeId;
+    const challengeAltNodeId = challengeRun.projection.route.choices
+      .find(choice => choice.nodeId !== challengeSelectNodeId).nodeId;
     const duplicatedActionId = nextId('action');
     const firstChallengeAction = await submitAction(
       primary.token,

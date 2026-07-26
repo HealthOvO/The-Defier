@@ -2,13 +2,14 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const nodeCheckManifest = require('./node-check-manifest.cjs');
+
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 
 const designSystemCss = read('css/design-system.css');
 const frontendUpgradeCss = read('css/frontend-upgrade.css');
 const uiGalleryAudit = read('tests/browser_ui_gallery_audit.mjs');
-const nodeGate = read('tests/run_node_checks.sh');
 const releaseCoverage = read('tests/sanity_release_gate_coverage_checks.cjs');
 
 [
@@ -80,7 +81,10 @@ const releaseCoverage = read('tests/sanity_release_gate_coverage_checks.cjs');
 [
   'node tests/sanity_mobile_interaction_system_checks.cjs',
 ].forEach((needle) => {
-  assert.ok(nodeGate.includes(needle), `node gate should run mobile interaction system check: ${needle}`);
+  assert.ok(
+    nodeCheckManifest.includes(needle.replace(/^node /, '')),
+    `node gate should run mobile interaction system check: ${needle}`,
+  );
   assert.ok(releaseCoverage.includes(needle), `release coverage gate should enforce mobile interaction system check: ${needle}`);
 });
 

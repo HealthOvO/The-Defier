@@ -1,7 +1,11 @@
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
-const { verifyRequestIntegrity } = require('../utils/hmac');
-const { asyncHandler, getSignedBusinessPayload, requireOpsToken } = require('./route-helpers');
+const {
+    asyncHandler,
+    getSignedBusinessPayload,
+    requireOpsToken,
+    requireSignedPayload
+} = require('./route-helpers');
 const {
     claimChallengeLadderReward,
     getChallengeLadderOpsOverview,
@@ -12,37 +16,23 @@ const {
 
 const router = express.Router();
 
-function requireSignedPayload(req, res, payload, route) {
-    const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {
-        route,
-        userId: req.user && req.user.id,
-        sessionToken: req.authToken,
-        signatureMode: req.body && req.body.signatureMode
-    });
-    if (!integrity.ok || integrity.skipped) {
-        res.status(integrity.ok ? 400 : integrity.status).json({
-            success: false,
-            reason: integrity.ok ? 'missing-signature' : integrity.reason,
-            message: integrity.ok ? '缺少完整性签名' : integrity.message
-        });
-        return false;
-    }
-    return true;
-}
-
 router.get('/current', authenticate, asyncHandler(async (req, res) => {
     res.json(await getCurrentChallengeLadder(req.user.id));
 }));
 
 router.post('/attempts', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/challenge-ladder/attempts')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/challenge-ladder/attempts'
+    })) return;
     res.json(await startChallengeLadderAttempt(req.user.id, payload));
 }));
 
 router.post('/results', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedBusinessPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/challenge-ladder/results')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/challenge-ladder/results'
+    })) return;
     res.json(await submitChallengeLadderResult(req.user.id, payload));
 }));
 
@@ -56,7 +46,9 @@ router.post('/rewards/:milestoneId/claim', authenticate, asyncHandler(async (req
             message: '里程碑与请求路径不一致'
         });
     }
-    if (!requireSignedPayload(req, res, payload, 'POST /api/challenge-ladder/rewards/:milestoneId/claim')) return;
+    if (!requireSignedPayload(req, res, payload, {
+        route: 'POST /api/challenge-ladder/rewards/:milestoneId/claim'
+    })) return;
     res.json(await claimChallengeLadderReward(req.user.id, milestoneId, payload));
 }));
 

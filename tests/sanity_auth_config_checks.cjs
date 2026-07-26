@@ -32,9 +32,15 @@ function loadScript(p) {
   const backendCode = loadScript(path.resolve(__dirname, '../js/services/backend-client.js'));
 
   const store = new Map();
+  const warningMessages = [];
+  const testConsole = {
+    log: console.log.bind(console),
+    error: console.error.bind(console),
+    warn: (...args) => warningMessages.push(args.map(String).join(' '))
+  };
 
   const ctx = vm.createContext({
-    console,
+    console: testConsole,
     window: {},
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -67,6 +73,14 @@ function loadScript(p) {
   assert(AuthService.isCloudEnabled() === false, 'cloud should be disabled without config');
   const loginWithoutConfig = await AuthService.login('u', 'p');
   assert(loginWithoutConfig.success === false, 'login should fail when config missing');
+  assert(
+    warningMessages.filter(message => message === 'Server config missing. Cloud features disabled.').length === 1,
+    'repeated readiness checks should emit the missing server config warning once'
+  );
+  assert(
+    warningMessages.filter(message => message === 'BackendClient initialization failed: 服务器配置缺失').length === 1,
+    'repeated auth initialization should emit the missing server config warning once'
+  );
 
   // 3) Runtime localStorage override should take priority over the empty default.
   store.set('theDefierServerConfig', JSON.stringify({
@@ -82,6 +96,18 @@ function loadScript(p) {
   const resolvedConfig = BackendClient.getServerConfig();
   assert(resolvedConfig.baseUrl === 'http://127.0.0.1:9000', 'localStorage baseUrl override should be used');
   assert(resolvedConfig.authPathPrefix === '/api/auth', 'auth prefix should resolve to /api/auth');
+
+  // 4) A successful configuration resets warning suppression for a later outage.
+  store.delete('theDefierServerConfig');
+  AuthService.init();
+  assert(
+    warningMessages.filter(message => message === 'Server config missing. Cloud features disabled.').length === 2,
+    'a later configuration outage should emit a fresh warning'
+  );
+  assert(
+    warningMessages.filter(message => message === 'BackendClient initialization failed: 服务器配置缺失').length === 2,
+    'a later auth configuration outage should emit a fresh warning'
+  );
 
   console.log('Auth config sanity checks passed.');
 })().catch((err) => {

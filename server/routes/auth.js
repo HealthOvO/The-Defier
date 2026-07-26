@@ -1,7 +1,6 @@
 const express = require('express');
-const { verifyRequestIntegrity } = require('../utils/hmac');
 const { authenticate } = require('../middleware/auth');
-const { asyncHandler } = require('./route-helpers');
+const { asyncHandler, requireSignedPayload } = require('./route-helpers');
 const {
     changePassword,
     getSecurityOverview,
@@ -13,6 +12,11 @@ const {
 } = require('../account-social/security-service');
 
 const router = express.Router();
+const SIGNATURE_OPTIONS = {
+    requiredMode: 'session-v2',
+    modeMismatchMessage: '账号安全操作需要绑定请求路径的会话签名',
+    includeRequestId: true
+};
 
 function getClientIp(req) {
     return String(req.headers['x-forwarded-for'] || req.socket && req.socket.remoteAddress || '').trim();
@@ -39,26 +43,6 @@ function getSignedPayload(body, extra = {}) {
         ...source,
         ...extra
     };
-}
-
-function requireSignedPayload(req, res, payload, route) {
-    const signedRoute = `${String(req.method || '').toUpperCase()} ${req.baseUrl}${req.path}`;
-    const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {
-        route: signedRoute,
-        userId: req.user && req.user.id,
-        sessionToken: req.authToken,
-        signatureMode: req.body && req.body.signatureMode
-    });
-    if (!integrity.ok || integrity.skipped || integrity.mode !== 'session-v2') {
-        res.status(integrity.ok ? 400 : integrity.status).json({
-            success: false,
-            reason: integrity.ok ? (integrity.skipped ? 'missing-signature' : 'route-bound-signature-required') : integrity.reason,
-            message: integrity.ok ? (integrity.skipped ? '缺少完整性签名' : '账号安全操作需要绑定请求路径的会话签名') : integrity.message,
-            requestId: req.requestId
-        });
-        return false;
-    }
-    return true;
 }
 
 router.post('/register', asyncHandler(async (req, res) => {
@@ -97,7 +81,7 @@ router.get('/security', authenticate, asyncHandler(async (req, res) => {
 
 router.post('/password/change', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/auth/password/change')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     const { deviceId, deviceName } = getClientDeviceContext(req);
     res.json(await changePassword({
         userId: req.user.id,
@@ -116,7 +100,7 @@ router.post('/sessions/:sessionId/revoke', authenticate, asyncHandler(async (req
     const payload = getSignedPayload(req.body, {
         targetSessionId: String(req.params.sessionId || '').trim()
     });
-    if (!requireSignedPayload(req, res, payload, 'POST /api/auth/sessions/:sessionId/revoke')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await revokeSession({
         userId: req.user.id,
         targetSessionId: req.params.sessionId,
@@ -135,7 +119,7 @@ router.post('/logout', authenticate, asyncHandler(async (req, res) => {
 
 router.post('/logout-all', authenticate, asyncHandler(async (req, res) => {
     const payload = getSignedPayload(req.body);
-    if (!requireSignedPayload(req, res, payload, 'POST /api/auth/logout-all')) return;
+    if (!requireSignedPayload(req, res, payload, SIGNATURE_OPTIONS)) return;
     res.json(await logoutAllSessions({
         userId: req.user.id,
         mutationId: req.body && req.body.mutationId

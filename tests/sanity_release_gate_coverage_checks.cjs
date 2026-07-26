@@ -4,6 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const nodeCheckManifest = require('./node-check-manifest.cjs');
+
 const root = path.resolve(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
 const packageJson = JSON.parse(read('package.json'));
@@ -95,6 +97,7 @@ const trialChallengeChecks = read('tests/sanity_trial_challenge_checks.cjs');
 const pvpService = read('js/services/pvp-service.js');
 const pvpServiceChecks = read('tests/sanity_pvp_service_checks.cjs');
 const collectionHub = read('js/core/collection_hub.js');
+const collectionHubView = read('js/views/CollectionHubView.js');
 const pvpLegacySeasonIsolationChecks = read('tests/sanity_pvp_legacy_season_isolation_checks.cjs');
 const pvpLiveEngineChecks = read('tests/sanity_pvp_live_engine_checks.cjs');
 const pvpLiveBalanceSimulationChecks = read('tests/sanity_pvp_live_balance_simulation_checks.cjs');
@@ -130,7 +133,14 @@ const pvpSceneSource = read('js/scenes/pvp-scene.js');
 const pvpCss = read('css/pvp.css');
 const pvpLiveUiContractChecks = read('tests/sanity_pvp_live_ui_contract_checks.cjs');
 const pvpLiveUiRuntimeChecks = read('tests/sanity_pvp_live_ui_runtime_checks.mjs');
-const runNodeChecks = read('tests/run_node_checks.sh');
+const runNodeChecksShell = read('tests/run_node_checks.sh');
+const runNodeChecks = read('tests/run-node-checks.cjs');
+const nodeGateIncludes = (needle) => {
+  const normalizedNeedle = needle.replace(/^node /, '');
+  const relativePath = normalizedNeedle.startsWith('tests/') ? normalizedNeedle : `tests/${normalizedNeedle}`;
+  return nodeCheckManifest.includes(relativePath);
+};
+const routeHelpers = read('server/routes/route-helpers.js');
 const progressionRoute = read('server/routes/progression.js');
 const progressionService = read('server/progression/service.js');
 const progressionCatalog = read('server/progression/catalog.js');
@@ -231,6 +241,56 @@ const waitingReportSource = pvpLiveStore.slice(
   pvpLiveStore.indexOf('function makeWaitingReport'),
   pvpLiveStore.indexOf('const FRIENDLY_SERIES_TARGET_WINS')
 );
+
+assert.ok(Object.isFrozen(nodeCheckManifest), 'node check manifest should keep its ordered list immutable');
+assert.strictEqual(
+  new Set(nodeCheckManifest).size,
+  nodeCheckManifest.length,
+  'node check manifest should not contain duplicate checks',
+);
+nodeCheckManifest.forEach((relativePath) => {
+  assert.ok(!path.isAbsolute(relativePath), `node check manifest path should be relative: ${relativePath}`);
+  assert.ok(relativePath.startsWith('tests/'), `node check manifest path should stay under tests/: ${relativePath}`);
+  assert.ok(fs.statSync(path.join(root, relativePath)).isFile(), `node check manifest entry should exist: ${relativePath}`);
+});
+assert.ok(
+  nodeCheckManifest.includes('tests/sanity_backend_client_retry_policy_checks.mjs'),
+  'node check manifest should include backend client retry policy checks',
+);
+assert.ok(
+  nodeCheckManifest.includes('tests/sanity_collection_lazy_load_checks.cjs'),
+  'node check manifest should include collection lazy-load checks',
+);
+assert.deepStrictEqual(
+  runNodeChecksShell
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#')),
+  [
+    'set -euo pipefail',
+    'ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"',
+    'exec node "$ROOT_DIR/tests/run-node-checks.cjs"',
+  ],
+  'node check shell should only enable strict mode, locate the repository root, and exec the runner',
+);
+
+[
+  "require('./node-check-manifest.cjs')",
+  'spawnSync(process.execPath, [relativePath], {',
+  'cwd: root',
+  'env: process.env',
+  "stdio: 'inherit'",
+  'if (result.error)',
+  'throw result.error',
+  'if (result.signal)',
+  'process.kill(process.pid, result.signal)',
+  'if (result.status !== 0)',
+  'process.exit(result.status)',
+  "console.log('All node checks passed.');",
+].forEach((needle) => {
+  assert.ok(runNodeChecks.includes(needle), `node check runner should preserve execution contract: ${needle}`);
+});
+
 [
   'routes/pvp.js',
   'routes/ghosts.js',
@@ -287,7 +347,7 @@ assert.ok(
 });
 
 assert.ok(
-  runNodeChecks.includes('sanity_prod_api_readiness_checks.cjs'),
+  nodeGateIncludes('sanity_prod_api_readiness_checks.cjs'),
   'node gate should execute the production API readiness behavior test',
 );
 
@@ -304,11 +364,16 @@ assert.match(
   "router.get('/ledger'",
   "router.get('/ops/overview'",
   'objective_id_mismatch',
-  'verifyRequestIntegrity',
+  'requireSignedPayload',
   'x-defier-ops-token',
 ].forEach((needle) => {
   assert.ok(progressionRoute.includes(needle), `progression route should pin API/security marker: ${needle}`);
 });
+
+assert.ok(
+  routeHelpers.includes('verifyRequestIntegrity'),
+  'shared route helpers should retain the low-level integrity verification boundary',
+);
 
 [
   'BEGIN IMMEDIATE',
@@ -337,7 +402,7 @@ assert.match(
   "router.get('/ledger'",
   "router.post('/store/purchases'",
   "router.post('/ops/seasons/:seasonId/snapshot'",
-  'verifyRequestIntegrity',
+  'requireSignedPayload',
   'x-defier-ops-token',
   'requireOpsTokenMiddleware, authenticate',
   'getOpsContext(req)',
@@ -537,14 +602,14 @@ assert.match(
   'sanity_fate_chronicle_client_checks.mjs',
   'sanity_fate_chronicle_ui_checks.mjs',
 ].forEach((needle) => {
-  assert.ok(runNodeChecks.includes(needle), `node gate should execute authoritative runs check: ${needle}`);
+  assert.ok(nodeGateIncludes(needle), `node gate should execute authoritative runs check: ${needle}`);
 });
 
 [
   'sanity_challenge_ladder_client_checks.mjs',
   'sanity_challenge_ladder_platform_checks.cjs',
 ].forEach((needle) => {
-  assert.ok(runNodeChecks.includes(needle), `node gate should execute challenge ladder check: ${needle}`);
+  assert.ok(nodeGateIncludes(needle), `node gate should execute challenge ladder check: ${needle}`);
 });
 
 [
@@ -554,7 +619,7 @@ assert.match(
   'sanity_world_rift_platform_checks.cjs',
   'sanity_world_rift_directive_platform_checks.cjs',
 ].forEach((needle) => {
-  assert.ok(runNodeChecks.includes(needle), `node gate should execute world rift check: ${needle}`);
+  assert.ok(nodeGateIncludes(needle), `node gate should execute world rift check: ${needle}`);
 });
 
 [
@@ -564,7 +629,7 @@ assert.match(
   'sanity_relay_expedition_client_checks.mjs',
   'sanity_relay_expedition_ui_checks.mjs',
 ].forEach((needle) => {
-  assert.ok(runNodeChecks.includes(needle), `node gate should execute relay expedition check: ${needle}`);
+  assert.ok(nodeGateIncludes(needle), `node gate should execute relay expedition check: ${needle}`);
 });
 
 [
@@ -721,7 +786,7 @@ assert.match(
   [relayExpeditionBootstrap, 'relay_expedition_reward_claims'],
   [relayExpeditionService, "const RELAY_MODE = 'relay_expedition'"],
   [authoritativeRunsService, 'relay_expedition_start_required'],
-  [relayExpeditionRoutes, "integrity.mode !== 'session-v2'"],
+  [relayExpeditionRoutes, "requiredMode: 'session-v2'"],
   [relayExpeditionRoutes, "router.get('/ops/overview', authenticate, requireOpsToken"],
   [relayExpeditionClient, "DEFAULT_PROTOCOL_VERSION = 'relay-expedition-v1'"],
   [relayExpeditionMigrationChecks, 'v9 to v10 must preserve users'],
@@ -741,13 +806,13 @@ assert.match(
   [fateChronicleCatalog, "chapterId: 'chapter-3'"],
   [fateChronicleBootstrap, 'fate_chronicle_reward_claims'],
   [authoritativeRunsService, 'settlement_mutation_payload_conflict'],
-  [fateChronicleRoutes, "integrity.mode !== 'session-v2'"],
+  [fateChronicleRoutes, "requiredMode: 'session-v2'"],
   [weeklyArchiveCatalog, 'FOUNDATION_REWARD_AMOUNT = 120'],
   [weeklyArchiveCatalog, "mode: 'pvp_live'"],
   [weeklyArchiveBootstrap, 'weekly_archive_reward_claims'],
   [weeklyArchiveService, "trust_tier = 'server_authoritative'"],
   [weeklyArchiveService, 'return withReadConnection(async connection =>'],
-  [weeklyArchiveRoutes, "integrity.mode !== 'session-v2'"],
+  [weeklyArchiveRoutes, "requiredMode: 'session-v2'"],
   [fateChronicleService, 'return withReadConnection(async connection =>'],
   [fateChronicleClient, 'completedMutationEpoch'],
   [fateChronicleView, 'authoritative-return-chronicle'],
@@ -1766,7 +1831,7 @@ assert.ok(
   'node tests/test_e2e_backend.cjs',
 ].forEach((needle) => {
   assert.ok(
-    runNodeChecks.includes(needle),
+    nodeGateIncludes(needle),
     `node release checks should include strategic gameplay sanity marker: ${needle}`,
   );
 });
@@ -1841,7 +1906,7 @@ assert.ok(
   assert.ok(
     coreLoopDesignSystemChecks.includes(needle) ||
       browserUiGalleryAudit.includes(needle) ||
-      runNodeChecks.includes(needle),
+      nodeGateIncludes(needle),
     `core-loop design-system coverage should pin marker: ${needle}`,
   );
 });
@@ -4884,7 +4949,7 @@ assert.ok(
   '仅本人洞府只读可见，不进入公开回放或审计回放',
 ].forEach((needle) => {
   assert.ok(
-    collectionHub.includes(needle),
+    collectionHubView.includes(needle),
     `collection hub should pin persistent season honor showcase marker: ${needle}`,
   );
 });

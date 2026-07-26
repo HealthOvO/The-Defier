@@ -11,6 +11,7 @@ function read(relativePath) {
 
 (function run() {
   const collectionHub = read("js/core/collection_hub.js");
+  const collectionHubView = read("js/views/CollectionHubView.js");
   const challengeHub = read("js/core/challenge_hub.js");
   const expeditionHub = read("js/core/expedition_hub.js");
   const hubRegistry = read("js/runtime/hub-registry.js");
@@ -41,6 +42,19 @@ function read(relativePath) {
   assert(/runtimeGlobal\.__attachExpeditionHubController\(this\)/.test(game), "game should keep expedition hub fallback");
   assert(/registerHubController/.test(hubRegistry), "hub registry should register attach functions");
   assert(/attachRegisteredHubControllers/.test(hubRegistry), "hub registry should attach registered controllers");
+
+  assert(/import\('\.\.\/views\/CollectionHubView\.js'\)/.test(collectionHub), "collection hub should lazy-load its view");
+  assert(!/^import\s+.*CollectionHubView/m.test(collectionHub), "collection hub must not eagerly import its view");
+  assert(/export class CollectionHubView/.test(collectionHubView), "collection view should expose its lazy view class");
+  assert(/createCollectionHubView/.test(collectionHubView), "collection view should expose its lazy factory");
+  assert(!/collectionHubMethods\.renderCollectionHub\s*=/.test(collectionHub), "collection render orchestration should leave the eager controller");
+  assert(/collectionHubViewMethods\.renderCollectionHub\s*=/.test(collectionHubView), "collection render orchestration should live in the lazy view");
+  assert(/collectionHubViewMethods\.bindSeasonBoardDelegates\s*=/.test(collectionHubView), "collection delegates should live in the lazy view");
+  assert(/collectionHubMethods\.recordCollectionUnlock\s*=/.test(collectionHub), "collection unlock recording should remain eager");
+  assert(/collectionHubMethods\.recordRunPathCompletion\s*=/.test(collectionHub), "run-path recording should remain eager");
+  assert(/collectionHubMethods\.startBattle\s*=/.test(collectionHub), "battle lifecycle patch should remain eager");
+  assert(!/recordCollectionUnlock\s*=/.test(collectionHubView), "collection view must not own unlock recording");
+  assert(!/startBattle\s*=/.test(collectionHubView), "collection view must not own battle lifecycle");
 
   assert(/registerHook\(name, callback\)/.test(map), "map should expose hook registration");
   assert(/runHooks\('afterRender'/.test(map), "map should trigger afterRender hook");
