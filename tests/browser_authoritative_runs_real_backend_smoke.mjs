@@ -127,6 +127,26 @@ function cssValue(value) {
   return String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+function getExpectedChallengeScoringCopy(mode) {
+  return {
+    balanced: {
+      modeLabel: '均衡计分',
+      formulaLabel: '正式得分按基础表现结算',
+    },
+    tempo: {
+      modeLabel: '速攻计分',
+      formulaLabel: '正式得分由基础表现与回合节奏奖励共同结算',
+    },
+    survival: {
+      modeLabel: '生存计分',
+      formulaLabel: '正式得分由基础表现与剩余生命奖励共同结算',
+    },
+  }[String(mode || 'balanced')] || {
+    modeLabel: '天道计分',
+    formulaLabel: '正式得分由服务器按本轮规则结算',
+  };
+}
+
 async function readPanel(page) {
   return page.evaluate(() => {
     const panel = window.game?.seasonOpsView?.authoritativeRunPanel;
@@ -810,6 +830,7 @@ try {
     && ladderCurrentBefore.leaderboard.entries.length === 0, JSON.stringify(ladderCurrentBefore));
 
   const challengeHubBefore = await openChallengeHubGlobal(page, 3);
+  const ladderScoringCopy = getExpectedChallengeScoringCopy(ladderCurrentBefore?.rotation?.scoring?.mode);
   add('challenge hub global UI shows formal attempts and official ladder copy before submission', challengeHubBefore.currentScreen === 'challenge-screen'
     && challengeHubBefore.activeTab === 'global'
     && /众生试炼/.test(challengeHubBefore.title)
@@ -817,15 +838,16 @@ try {
     && /正式次数 3\/3/.test(challengeHubBefore.rankingText)
     && /天道裁定/.test(challengeHubBefore.rankingText)
     && challengeHubBefore.summaryText.includes(ladderCurrentBefore.rotation.title)
-    && /正式得分按基础表现结算/.test(challengeHubBefore.rulesText)
+    && challengeHubBefore.summaryText.includes(ladderScoringCopy.modeLabel)
+    && challengeHubBefore.rulesText.includes(ladderScoringCopy.formulaLabel)
     && challengeHubBefore.authoritativeRewardCount === ladderCurrentBefore.milestones.length
     && challengeHubBefore.legacyClaimCount === 0
     && /荣誉/.test(challengeHubBefore.rewardsText)
     && /本周尚无正式成绩/.test(challengeHubBefore.rankingText)
     && /进入权威众生试炼/.test(challengeHubBefore.launchText), JSON.stringify(challengeHubBefore));
   add('global formal surface uses the server rotation and excludes legacy local rewards', challengeHubBefore.summaryText.includes(ladderCurrentBefore.rotation.title)
-    && /均衡计分/.test(challengeHubBefore.summaryText)
-    && /正式得分按基础表现结算/.test(challengeHubBefore.rulesText)
+    && challengeHubBefore.summaryText.includes(ladderScoringCopy.modeLabel)
+    && challengeHubBefore.rulesText.includes(ladderScoringCopy.formulaLabel)
     && challengeHubBefore.authoritativeRewardCount === ladderCurrentBefore.milestones.length
     && challengeHubBefore.legacyClaimCount === 0, JSON.stringify(challengeHubBefore));
   await safeAuditScreenshot(page, path.join(outDir, 'challenge-ladder-hub-before.png'), 'browser_authoritative_runs_real_backend_smoke', { timeout: 9000 });

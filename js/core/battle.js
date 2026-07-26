@@ -3709,7 +3709,11 @@ export class Battle {
     }
     const modalId = 'horizon-barter-modal';
     const oldModal = document.getElementById(modalId);
-    if (oldModal && oldModal.parentElement) oldModal.parentElement.removeChild(oldModal);
+    if (oldModal && typeof oldModal.__modalCancelHandler === 'function') {
+      oldModal.__modalCancelHandler();
+    } else if (oldModal && oldModal.parentElement) {
+      oldModal.parentElement.removeChild(oldModal);
+    }
     const modal = document.createElement('div');
     modal.id = modalId;
     modal.className = 'modal';
@@ -3724,18 +3728,26 @@ export class Battle {
                     <div class="choice-effect">不发动本次指令</div>
                 </button>
             </div>
-        `;
+    `;
     document.body.appendChild(modal);
-    modal.classList.add('active');
     const choicesEl = modal.querySelector('#horizon-barter-choices');
     const profiles = this.getHorizonBarterModeProfiles();
     const profileList = [profiles.conservative, profiles.balanced, profiles.aggressive];
     return new Promise(resolve => {
+      let settled = false;
       const finalize = result => {
-        modal.classList.remove('active');
+        if (settled) return;
+        settled = true;
+        modal.__modalCancelHandler = null;
+        if (this.game && typeof this.game.closeModalElement === 'function') {
+          this.game.closeModalElement(modal);
+        } else {
+          modal.classList.remove('active');
+        }
         if (modal.parentElement) modal.parentElement.removeChild(modal);
         resolve(result);
       };
+      modal.__modalCancelHandler = () => finalize(null);
       if (!choicesEl) {
         finalize(this.getHorizonBarterModeProfile('balanced'));
         return;
@@ -3752,6 +3764,14 @@ export class Battle {
       });
       const cancelBtn = modal.querySelector('#horizon-barter-cancel');
       if (cancelBtn) cancelBtn.onclick = () => finalize(null);
+      modal.addEventListener('click', event => {
+        if (event.target === modal) finalize(null);
+      });
+      if (this.game && typeof this.game.openModalWithFocus === 'function') {
+        this.game.openModalWithFocus(modal, '#horizon-barter-choices .event-choice');
+      } else {
+        modal.classList.add('active');
+      }
     });
   }
   getResonanceMatrixModeProfiles() {
@@ -3919,7 +3939,11 @@ export class Battle {
     const recommend = this.getResonanceMatrixModeProfile(recommendId);
     const modalId = 'resonance-matrix-modal';
     const oldModal = document.getElementById(modalId);
-    if (oldModal && oldModal.parentElement) oldModal.parentElement.removeChild(oldModal);
+    if (oldModal && typeof oldModal.__modalCancelHandler === 'function') {
+      oldModal.__modalCancelHandler();
+    } else if (oldModal && oldModal.parentElement) {
+      oldModal.parentElement.removeChild(oldModal);
+    }
     const modal = document.createElement('div');
     modal.id = modalId;
     modal.className = 'modal';
@@ -3935,18 +3959,26 @@ export class Battle {
                     <div class="choice-effect">不发动本次命环共振</div>
                 </button>
             </div>
-        `;
+    `;
     document.body.appendChild(modal);
-    modal.classList.add('active');
     const choicesEl = modal.querySelector('#resonance-matrix-choices');
     const profiles = this.getResonanceMatrixModeProfiles();
     const profileList = [profiles.auto, profiles.guard, profiles.break, profiles.cleanse, profiles.burst];
     return new Promise(resolve => {
+      let settled = false;
       const finalize = result => {
-        modal.classList.remove('active');
+        if (settled) return;
+        settled = true;
+        modal.__modalCancelHandler = null;
+        if (this.game && typeof this.game.closeModalElement === 'function') {
+          this.game.closeModalElement(modal);
+        } else {
+          modal.classList.remove('active');
+        }
         if (modal.parentElement) modal.parentElement.removeChild(modal);
         resolve(result);
       };
+      modal.__modalCancelHandler = () => finalize(null);
       if (!choicesEl) {
         finalize(this.getResonanceMatrixModeProfile('auto'));
         return;
@@ -3963,6 +3995,14 @@ export class Battle {
       });
       const cancelBtn = modal.querySelector('#resonance-matrix-cancel');
       if (cancelBtn) cancelBtn.onclick = () => finalize(null);
+      modal.addEventListener('click', event => {
+        if (event.target === modal) finalize(null);
+      });
+      if (this.game && typeof this.game.openModalWithFocus === 'function') {
+        this.game.openModalWithFocus(modal, '#resonance-matrix-choices .event-choice');
+      } else {
+        modal.classList.add('active');
+      }
     });
   }
   resolveCommandRefundAfterCounter(baseRefund = 0, antiRefund = 0) {

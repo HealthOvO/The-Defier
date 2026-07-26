@@ -302,6 +302,21 @@ assertHasPattern(
   'mobile battle advisor toggle should keep the design-system hit target despite legacy specificity',
 );
 assertHasPattern(
+  frontendUpgradeCss,
+  /#battle-screen #battle-command-panel:has\(#battle-tactical-advisor\.collapsed\) \.battle-command-track\s*\{\s*display:\s*none;[\s\S]{0,280}\.battle-loop-rail\s*\{[\s\S]{0,160}max-height:\s*14px;/,
+  'collapsed mobile battle commands should reserve their compact height for the actionable header and core-loop cue',
+);
+assertHasPattern(
+  frontendUpgradeCss,
+  /#battle-screen #battle-command-panel \.battle-advisor-spirit-quick \.battle-advisor-spirit-btn\s*\{[\s\S]{0,120}min-height:\s*var\(--fd-hit-target\);/,
+  'ready spirit activation should remain a full mobile touch target in the primary advisor layer',
+);
+assertHasPattern(
+  frontendUpgradeCss,
+  /@media \(max-width: 559px\)[\s\S]{0,180}#event-modal \.modal-content\.event-view\s*\{[\s\S]{0,140}max-height:\s*calc\(100dvh - 60px\) !important;/,
+  'narrow event modals should budget for their outer flex gutters and mobile margins',
+);
+assertHasPattern(
   styleCss,
   /\.battle-advisor-details > summary\s*\{[\s\S]{0,120}min-height:\s*44px;/,
   'battle advisor detail disclosure should keep a 44px touch target',

@@ -11,6 +11,10 @@ if (!outputRoot) {
 
 const root = path.resolve(outputRoot);
 const requiredReleaseRunId = String(process.env.BROWSER_RELEASE_RUN_ID || '').trim();
+if (!requiredReleaseRunId) {
+  console.error('BROWSER_RELEASE_RUN_ID is required so release reports cannot be mixed across runs.');
+  process.exit(2);
+}
 
 const EXPECTED_RELEASE_MODULES = [
   'core',

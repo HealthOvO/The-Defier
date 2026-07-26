@@ -1410,6 +1410,32 @@ function collectCoreLoopDesignSystemProbe(options = {}) {
     if (!window.game || typeof game.showPvpScreen !== 'function') return;
     await game.showPvpScreen();
   });
+  await page.waitForFunction(() => {
+    const screen = document.getElementById('pvp-screen');
+    const runeTab = screen?.querySelector('.rune-tab');
+    const joinQueue = screen?.querySelector('[data-live-action="join-queue"]');
+    const isVisible = node => {
+      if (!node) return false;
+      const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      return style.display !== 'none'
+        && style.visibility !== 'hidden'
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    return screen?.classList.contains('active')
+      && !screen.dataset.deferredModule
+      && isVisible(runeTab)
+      && isVisible(joinQueue)
+      && (() => {
+        const rootStyle = getComputedStyle(document.documentElement);
+        const expectedRadius = Number.parseFloat(rootStyle.getPropertyValue('--fd-radius-control'));
+        const actualRadius = Number.parseFloat(getComputedStyle(joinQueue).borderTopLeftRadius);
+        return Number.isFinite(expectedRadius)
+          && Number.isFinite(actualRadius)
+          && Math.abs(actualRadius - expectedRadius) < 0.1;
+      })();
+  }, null, { timeout: 10000 });
   const pvpDesignSystemProbe = await page.evaluate(collectDesignSystemProbe, {
     activeScreenId: 'pvp-screen',
     surfaceTargets: [

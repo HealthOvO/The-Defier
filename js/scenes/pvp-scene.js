@@ -3200,8 +3200,11 @@ export const PVPScene = {
       if (!cancelSucceeded) {
         this.liveDrillScenario = null;
         this.liveLongWaitPollUntil = Date.now() + 30 * 1000;
+        const cancelFailure = cancelError
+          ? this.formatLivePlayerMessage(cancelError && cancelError.message ? cancelError.message : cancelError)
+          : '';
         this.liveInlineHint = cancelError
-          ? `练习暂未打开；退出排队失败，正在同步权威战局：${cancelError && cancelError.message ? cancelError.message : cancelError}`
+          ? `练习暂未打开；退出排队失败，正在同步权威战局：${cancelFailure}`
           : '练习暂未打开；排队可能已经成局，正在同步权威战局。';
         if (typeof Utils !== 'undefined' && Utils && typeof Utils.showBattleLog === 'function') {
           Utils.showBattleLog(this.liveInlineHint);
@@ -3283,6 +3286,11 @@ export const PVPScene = {
       .replace(/进入公共匹配/g, '开始真人匹配');
     if (!normalized.trim()) return '';
     return safePlayerMessage(normalized, '联机暂时不可用，请稍后重试。', { maxLength: 180 });
+  },
+  formatLiveInlineHint(message = '') {
+    const normalized = String(message || '').replace(/\s+/g, ' ').trim();
+    if (normalized.length <= 180) return normalized;
+    return `${normalized.slice(0, 177)}...`;
   },
   renderLiveInviteInbox(invites = []) {
     const list = Array.isArray(invites) ? invites : [];
@@ -4698,7 +4706,7 @@ export const PVPScene = {
     }
     const copied = await this.copyLiveReplayShareLink(shareLink);
     setHint(copied
-      ? '脱敏战报链接已复制；公开链接只包含 replay_public，不暴露隐藏手牌、牌库、本人结算或赛季荣誉。'
+      ? '脱敏战报链接已复制；公开链接只包含脱敏后的公开战报，不暴露隐藏手牌、牌库、本人结算或赛季荣誉。'
       : `无法自动复制；可以点击“打开公开战报”或手动复制链接：${shareLink}`);
     return copied;
   },
@@ -4720,10 +4728,12 @@ export const PVPScene = {
     const nextState = await session.revokeReplayShare();
     this.renderLivePanel();
     if (nextState && nextState.lastError && nextState.lastError.reason === 'replay_share_revoked') {
-      setHint(nextState.lastError.message || '公开战报链接已撤销。');
+      setHint('公开战报链接已撤销。');
       return;
     }
-    setHint(nextState && nextState.lastError && nextState.lastError.message || '公开战报分享撤销失败。');
+    setHint(nextState && nextState.lastError && nextState.lastError.message
+      ? this.formatLivePlayerMessage(nextState.lastError.message)
+      : '公开战报分享撤销失败。');
   },
   normalizeLiveReplayShareToken(value = '') {
     const token = String(value || '').trim();
@@ -6132,7 +6142,7 @@ export const PVPScene = {
     const rawErrorText = state.lastError ? `${state.lastError.message || state.lastError.reason}` : '';
     const playerErrorText = this.formatLivePlayerMessage(rawErrorText);
     const safeErrorText = playerErrorText;
-    const errorText = this.formatLivePlayerMessage(this.liveInlineHint) || (queueCooldownCountdown
+    const errorText = this.formatLiveInlineHint(this.liveInlineHint) || (queueCooldownCountdown
       ? queueCooldownCountdown.hint
       : safeErrorText
         ? safeErrorText
@@ -6956,7 +6966,7 @@ export const PVPScene = {
     if (!id) return;
     const focus = `key_turn:${id}`;
     this.liveReviewFocus = focus;
-    this.liveInlineHint = '已定位这个关键回合的公开事件；练习只使用公开序列，不读取隐藏手牌、牌库或事件 payload。';
+    this.liveInlineHint = '已定位这个关键回合的公开事件；练习只使用公开序列，不读取隐藏手牌、牌库或事件原始数据。';
     const root = document.querySelector('[data-live-pvp-root]');
     const eventPanel = root ? root.querySelector('[data-live-event-panel]') : null;
     if (eventPanel) {
@@ -7068,7 +7078,9 @@ export const PVPScene = {
         setHint(this.formatLivePostReviewLoadoutResolution('friendly_rematch', resolution) || '已进入低压力再战；本局不写正式积分。');
       } else if (next.phase === 'waiting_rematch' && next.lastError && next.lastError.reason === 'waiting_rematch') {
         const resolutionHint = this.formatLivePostReviewLoadoutResolution('friendly_rematch', resolution);
-        setHint(resolutionHint ? `${resolutionHint} 等待本局对手确认。` : next.lastError.message || '已发起低压力再战，等待本局对手确认；不写正式积分。');
+        setHint(resolutionHint
+          ? `${resolutionHint} 等待本局对手确认。`
+          : '已发起低压力再战，等待本局对手确认；不写正式积分。');
         if (next.phase === 'waiting_rematch') this.startLivePolling();
       }
       return;
@@ -7119,8 +7131,8 @@ export const PVPScene = {
         focusedPanel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
       setHint(replayFetched
-        ? '已拉取权威回放并定位关键回合；这里只使用 replay_self 与公开事件序列，不读取隐藏手牌、牌库或事件 payload。'
-        : '已定位关键回合；这里只使用公开事件序列，不读取隐藏手牌、牌库或事件 payload。');
+        ? '已拉取本人可见的权威回放并定位关键回合；这里只使用公开事件序列，不读取隐藏手牌、牌库或事件原始数据。'
+        : '已定位关键回合；这里只使用公开事件序列，不读取隐藏手牌、牌库或事件原始数据。');
       return;
     }
     if (id === 'share_replay') {
@@ -7135,12 +7147,14 @@ export const PVPScene = {
       const shareLink = String(share && (share.shareUrl || share.sharePath) || '').trim();
       const shareCreated = nextState && nextState.lastError && nextState.lastError.reason === 'replay_share_created';
       if (!shareLink) {
-        setHint(nextState && nextState.lastError && nextState.lastError.message || '公开战报分享生成失败。');
+        setHint(nextState && nextState.lastError && nextState.lastError.message
+          ? this.formatLivePlayerMessage(nextState.lastError.message)
+          : '公开战报分享生成失败。');
         return;
       }
       const copied = await this.copyLiveReplayShareLink(shareLink);
       setHint(copied && shareCreated
-        ? '脱敏战报链接已复制；公开链接只包含 replay_public，不暴露隐藏手牌、牌库、本人结算或赛季荣誉。'
+        ? '脱敏战报链接已复制；公开链接只包含脱敏后的公开战报，不暴露隐藏手牌、牌库、本人结算或赛季荣誉。'
         : `脱敏战报链接已生成：${shareLink}`);
       return;
     }
@@ -7169,7 +7183,9 @@ export const PVPScene = {
       const receipt = this.getLiveDisputeReportReceipt(next.lastDisputeReport);
       setHint(receipt
         ? receipt.nextStepLine
-        : next.lastError && next.lastError.message || '异常反馈提交失败，请稍后重试。');
+        : next.lastError && next.lastError.message
+          ? this.formatLivePlayerMessage(next.lastError.message)
+          : '异常反馈提交失败，请稍后重试。');
       return;
     }
     if (id === 'avoid_opponent') {
@@ -7194,7 +7210,9 @@ export const PVPScene = {
       const receipt = this.getLiveAvoidOpponentReceipt(next.lastAvoidOpponentReport);
       setHint(receipt
         ? receipt.nextStepLine
-        : next.lastError && next.lastError.message || '避开对手提交失败，请稍后重试。');
+        : next.lastError && next.lastError.message
+          ? this.formatLivePlayerMessage(next.lastError.message)
+          : '避开对手提交失败，请稍后重试。');
       return;
     }
     if (id === 'adjust_loadout') {

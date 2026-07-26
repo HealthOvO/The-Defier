@@ -5461,7 +5461,7 @@ input:checked+.seal-slider .seal-face.on {
     min-width: 112px;
     min-height: 44px;
     padding: 8px 14px;
-    border-radius: 6px;
+    border-radius: var(--fd-radius-control, 12px);
     clip-path: none;
     font-size: 0.9rem;
     line-height: 1.15;

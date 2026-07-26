@@ -90,9 +90,19 @@ function rectObj(el) {
     await page.waitForTimeout(200);
   }
   await page.click('#pvp-btn', { timeout: 5000, force: true });
-  await page.waitForTimeout(700);
-  await clickRuneTab(page, '天道榜');
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => (
+    !!window.PVPScene
+    && !window.game?.activeDeferredModuleAction
+    && !document.querySelector('#pvp-screen[data-deferred-module="pvp"]')
+    && !document.querySelector('#pvp-screen [data-pvp-loading-shell]')
+    && document.getElementById('pvp-screen')?.classList.contains('active')
+  ), null, { timeout: 15000 });
+  await page.locator('#pvp-tab-ranking').click({ timeout: 5000 });
+  await page.waitForFunction(() => (
+    window.PVPScene?.activeTab === 'ranking'
+    && document.getElementById('tab-ranking')?.classList.contains('active')
+    && document.querySelectorAll('#ranking-list .jade-slip-row').length >= 2
+  ), null, { timeout: 10000 });
 
   const rankingProbe = await page.evaluate(() => {
     const toRect = (el) => {
@@ -209,7 +219,7 @@ function rectObj(el) {
   await page.waitForTimeout(180);
   await safeElementScreenshot(page, '#pvp-ranking-brief', path.join(outDir, 'pvp-mobile.png'));
 
-  await page.click('#tab-ranking .challenge-btn', { timeout: 5000, force: true });
+  await page.locator('#tab-ranking [data-pvp-legacy-practice]').click({ timeout: 5000 });
   await page.waitForTimeout(1300);
   const mobileBattleMode = await page.evaluate(() => {
     try {

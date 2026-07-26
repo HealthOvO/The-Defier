@@ -709,14 +709,22 @@ export class SystemView {
       return;
     }
     if (modal) {
+      const wasActive = modal.classList.contains('active');
       this.game.openModalWithFocus(modal, '#auth-username');
-      // Clear inputs
       const u = document.getElementById('auth-username');
       const p = document.getElementById('auth-password');
       const m = document.getElementById('auth-message');
-      if (u) u.value = '';
-      if (p) p.value = '';
-      if (m) m.innerText = '';
+      if (!wasActive) {
+        if (u) u.value = '';
+        if (p) p.value = '';
+        if (u) u.removeAttribute('aria-invalid');
+        if (p) p.removeAttribute('aria-invalid');
+        if (m) {
+          m.innerText = '';
+          m.style.color = '#ff6b6b';
+          delete m.dataset.validationField;
+        }
+      }
     }
   }
   renderSaveSlots(slots) {

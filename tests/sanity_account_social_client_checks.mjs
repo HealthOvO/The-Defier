@@ -48,6 +48,8 @@ assert.match(socialView, /尚无贡献/, 'zero score should not be presented as 
 assert.match(socialView, /account_social_account_changed[\s\S]*this\.dashboard = null[\s\S]*this\.security = null/, 'account switching should clear stale social and security data');
 assert.match(socialView, /handleSessionExpired\([\s\S]*登录状态已过期[\s\S]*showLoginModal/, 'social UI should recover an expired session with a player-facing login path');
 assert.match(socialView, /safePlayerMessage[\s\S]*safeSocialMessage/, 'social UI should use the shared player-facing message guard');
+assert.doesNotMatch(socialView, /lastSeenLabel\s*\|\|\s*session\.lastSeenAt/, 'account security session rows should not render raw millisecond lastSeenAt values');
+assert.doesNotMatch(socialView, /createdAtLabel\s*\|\|\s*event\.createdAt/, 'account security event rows should not render raw millisecond createdAt values');
 assert.match(playerMessage, /TECHNICAL_MESSAGE_PATTERN[\s\S]*safePlayerMessage/, 'shared message guard should reject transport and API diagnostics');
 assert.match(socialView, /export function loadSocialViewStyles/, 'social styles should load with the deferred social view');
 assert.doesNotMatch(html, /href="css\/account-social\.css"/, 'social stylesheet should not load on the idle main menu');
@@ -57,6 +59,12 @@ assert.match(css, /@media \(max-width: 768px\)/, 'social hub should collapse thr
 assert.match(css, /\.social-content button\s*\{[\s\S]*?min-height: 44px/, 'social actions should keep touch-safe dimensions');
 
 const { AUTH_EXPIRED_EVENT, BackendClient, SESSION_STORAGE_KEY } = await import('../js/services/backend-client.js');
+const { formatSecurityTime, getSecurityEventLabel } = await import('../js/ui/account-security-format.js');
+const formattedSecurityTime = formatSecurityTime(1784986757363);
+assert.match(formattedSecurityTime, /2026/, 'account security timestamps should render as a human-readable local date');
+assert.doesNotMatch(formattedSecurityTime, /1784986757363/, 'account security timestamps must not expose raw milliseconds');
+assert.strictEqual(getSecurityEventLabel({ eventType: 'register' }), '注册账号');
+assert.strictEqual(getSecurityEventLabel({ eventType: 'login_success' }), '登录成功');
 const sessionStore = new Map();
 globalThis.localStorage = {
   getItem(key) {

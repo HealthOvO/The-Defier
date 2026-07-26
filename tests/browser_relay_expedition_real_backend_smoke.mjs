@@ -380,6 +380,7 @@ async function waitForRelayWorkspaceReady(page, {
   sessionRequired = false,
   claimRequired = false,
   tacticRequired = false,
+  memberCountAtLeast = null,
   projectedLegsAtLeast = null,
   currentLegIndex = null,
 } = {}) {
@@ -400,15 +401,17 @@ async function waitForRelayWorkspaceReady(page, {
       const projectedLegs = Number(session?.projectedLegs ?? session?.projected_legs ?? 0);
       const claimVisible = !!document.querySelector('[data-social-action="relay-claim"]');
       const tacticCount = document.querySelectorAll('input[data-social-action="relay-select-tactic"]').length;
+      const memberCount = document.querySelectorAll('.social-member').length;
       if (window.game?.currentScreen !== 'social-screen' || social?.tab !== 'squad') return false;
       if (expected.sessionRequired && !session?.sessionId) return false;
       if (expected.claimRequired && !claimVisible) return false;
       if (expected.tacticRequired && tacticCount <= 0) return false;
+      if (expected.memberCountAtLeast !== null && memberCount < expected.memberCountAtLeast) return false;
       if (expected.projectedLegsAtLeast !== null && projectedLegs < expected.projectedLegsAtLeast) return false;
       if (expected.currentLegIndex !== null && Number(session?.currentLegIndex ?? leg?.legIndex ?? -999) !== expected.currentLegIndex) return false;
       return true;
     },
-    { sessionRequired, claimRequired, tacticRequired, projectedLegsAtLeast, currentLegIndex },
+    { sessionRequired, claimRequired, tacticRequired, memberCountAtLeast, projectedLegsAtLeast, currentLegIndex },
     { timeout: 20000 },
   );
 }
@@ -534,10 +537,30 @@ async function waitForPanel(page, predicate, argument, timeout = 20000) {
   return readPanel(page);
 }
 
+function getRouteDifficulty(choice) {
+  const value = Number(choice?.routeContract?.difficultyRating);
+  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+}
+
+function pickLowestRiskRouteChoice(projection) {
+  const choices = Array.isArray(projection?.route?.choices) ? projection.route.choices : [];
+  if (choices.length === 0) throw new Error('relay expedition route projection must expose at least one selectable node');
+  const choice = choices.slice().sort((left, right) =>
+    getRouteDifficulty(left) - getRouteDifficulty(right)
+    || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''))
+  )[0];
+  if (!choice?.nodeId) throw new Error('relay expedition low-risk route must expose nodeId');
+  const minDifficulty = Math.min(...choices.map(getRouteDifficulty));
+  if (getRouteDifficulty(choice) !== minDifficulty) {
+    throw new Error(`relay expedition driver must select the lowest difficulty route contract: ${JSON.stringify({ selected: choice.routeContract, minDifficulty })}`);
+  }
+  return choice;
+}
+
 function chooseDecision(projection) {
   if (!projection) return null;
   if (projection.phase === 'route') {
-    const choice = projection.route?.choices?.[0];
+    const choice = pickLowestRiskRouteChoice(projection);
     return choice ? {
       command: 'select_node',
       selector: `[data-season-ops-action="authoritative-select-node"][data-node-id="${cssValue(choice.nodeId)}"]`,
@@ -738,8 +761,8 @@ try {
     && socialAInitial.actionTexts.includes('开始同道远征')
     && /2\/4 位成员/.test(socialAInitial.squadSummaryText)
     && /每人仅取最佳一次真实贡献/.test(socialAInitial.squadSummaryText)
-    && /共享路线，不共享残血牌组/.test(socialAInitial.relayHeadingSub)
-    && /不会把上一棒的残血、手牌、弃牌堆或临时状态交给下一位/.test(socialAInitial.inlineNote), JSON.stringify(socialAInitial));
+    && socialAInitial.relayHeading === '同道远征'
+    && /只共享路线、棒次与权威摘要，不转移战斗状态/.test(socialAInitial.inlineNote), JSON.stringify(socialAInitial));
   await safeAuditScreenshot(pageA, path.join(outDir, 'relay-workspace-before-start-desktop.png'), 'browser_relay_expedition_real_backend_smoke', { timeout: 9000 });
 
   await pageA.locator('[data-social-action="relay-start"]').click({ force: true });
@@ -895,6 +918,12 @@ try {
     relaySessionId,
     { timeout: 25000 },
   );
+  await waitForRelayWorkspaceReady(pageA, {
+    sessionRequired: true,
+    memberCountAtLeast: 2,
+    projectedLegsAtLeast: 1,
+    currentLegIndex: 2,
+  });
   const socialAAfterProject = await readSocialWorkspace(pageA);
   add('settle auto-projects back into the shared relay route and returns to the social workspace', socialAAfterProject.currentScreen === 'social-screen'
     && socialAAfterProject.tab === 'squad'
@@ -904,8 +933,8 @@ try {
     && socialAAfterProject.routeScore > 0
     && socialAAfterProject.rewardMilestones.some(entry => entry.milestoneId === 'relay-first-handoff' && entry.claimable === true)
     && socialAAfterProject.routeLegTexts.some(text => /第 1 棒/.test(text) && /已投影/.test(text))
-    && /共享路线，不共享残血牌组/.test(socialAAfterProject.relayHeadingSub)
-    && /不会把上一棒的残血、手牌、弃牌堆或临时状态交给下一位/.test(socialAAfterProject.inlineNote), JSON.stringify(socialAAfterProject));
+    && socialAAfterProject.relayHeading === '同道远征'
+    && /只共享路线、棒次与权威摘要，不转移战斗状态/.test(socialAAfterProject.inlineNote), JSON.stringify(socialAAfterProject));
   await safeAuditScreenshot(pageA, path.join(outDir, 'relay-workspace-after-project-desktop.png'), 'browser_relay_expedition_real_backend_smoke', { timeout: 9000 });
 
   await pageA.locator('[data-social-action="relay-claim-reward"]:not([disabled])').first().click({ force: true });
@@ -986,7 +1015,8 @@ try {
     && socialBAfterReload.currentLegIndex === 2
     && socialBAfterReload.routeLegTexts.some(text => /第 1 棒/.test(text) && /已投影/.test(text))
     && socialBAfterReload.actionTexts.includes('接棒并进入权威试炼')
-    && /共享路线，不共享残血牌组/.test(socialBAfterReload.relayHeadingSub), JSON.stringify(socialBAfterReload));
+    && socialBAfterReload.relayHeading === '同道远征'
+    && /只共享路线、棒次与权威摘要，不转移战斗状态/.test(socialBAfterReload.inlineNote), JSON.stringify(socialBAfterReload));
   await safeAuditScreenshot(pageB, path.join(outDir, 'relay-workspace-b-after-refresh-desktop.png'), 'browser_relay_expedition_real_backend_smoke', { timeout: 9000 });
 
   const selectedTacticB = await chooseRelayTactic(pageB, ['vanguard', 'insight', 'bulwark']);
@@ -1027,7 +1057,7 @@ try {
     }));
 
   add('shared route persists while HP and deck state remain isolated between legs', socialBAfterReload.routeScore === socialAAfterProject.routeScore
-    && /不会把上一棒的残血、手牌、弃牌堆或临时状态交给下一位/.test(socialBAfterReload.inlineNote)
+    && /只共享路线、棒次与权威摘要，不转移战斗状态/.test(socialBAfterReload.inlineNote)
     && Number(panelB.projection?.player?.hp || 0) > 0
     && Number(panelB.projection?.player?.hp || 0) === Number(panelB.projection?.player?.maxHp || 0)
     && (Number(completionSummaryA.remainingHp || 0) !== Number(panelB.projection?.player?.hp || 0) || selectedTacticA !== selectedTacticB), JSON.stringify({

@@ -361,6 +361,8 @@ async function probeRewardCtaViewport(page) {
       panelClientWidth: expeditionPanel?.clientWidth || 0,
       cardRailScrollWidth: cardRail?.scrollWidth || 0,
       cardRailClientWidth: cardRail?.clientWidth || 0,
+      cardRailDisplay: cardRail ? getComputedStyle(cardRail).display : '',
+      cardRailGridTemplateColumns: cardRail ? getComputedStyle(cardRail).gridTemplateColumns : '',
       cardRailOverflowX: cardRail ? getComputedStyle(cardRail).overflowX : '',
       cardRailScrollSnapType: cardRail ? getComputedStyle(cardRail).scrollSnapType : '',
       mainRect: toRect(main),
@@ -391,7 +393,7 @@ async function probeRewardCtaViewport(page) {
   });
 
   add(
-    'reward mobile layout keeps a contained snap card rail and one readable metadata flow',
+    'reward mobile layout keeps both choices visible together above one readable metadata flow',
     !!rewardProbe?.ok
       && ['settlement', 'locking_sheet'].includes(rewardProbe.rewardHeaderOutcome)
       && rewardProbe.rewardNextActionSource.length > 0
@@ -410,14 +412,18 @@ async function probeRewardCtaViewport(page) {
       && rewardProbe.runPathPanelOpen === false
       && rewardProbe.cardRailRect?.left >= rewardProbe.mainRect.left - 2
       && rewardProbe.cardRailRect?.right <= rewardProbe.mainRect.right + 2
-      && ['auto', 'scroll'].includes(rewardProbe.cardRailOverflowX)
-      && /x/.test(rewardProbe.cardRailScrollSnapType || '')
-      && rewardProbe.cardRailScrollWidth > rewardProbe.cardRailClientWidth + 4
+      && rewardProbe.cardRailDisplay === 'grid'
+      && rewardProbe.cardRailGridTemplateColumns.split(/\s+/).filter(Boolean).length === 2
+      && !['auto', 'scroll'].includes(rewardProbe.cardRailOverflowX)
+      && !/x/.test(rewardProbe.cardRailScrollSnapType || '')
+      && rewardProbe.cardRailScrollWidth <= rewardProbe.cardRailClientWidth + 2
       && rewardProbe.cardRects[0]?.left >= rewardProbe.cardRailRect.left - 2
       && rewardProbe.cardRects[0]?.right <= rewardProbe.cardRailRect.right + 2
-      && rewardProbe.cardRects[1]?.left < rewardProbe.cardRailRect.right
-      && rewardProbe.cardRects[1]?.right > rewardProbe.cardRailRect.right
-      && rewardProbe.cardRects.every((rect) => rect && rect.width <= rewardProbe.cardRailClientWidth + 2)
+      && rewardProbe.cardRects[1]?.left >= rewardProbe.cardRailRect.left - 2
+      && rewardProbe.cardRects[1]?.right <= rewardProbe.cardRailRect.right + 2
+      && rewardProbe.cardRects[1]?.left >= rewardProbe.cardRects[0]?.right + 4
+      && Math.abs((rewardProbe.cardRects[0]?.top || 0) - (rewardProbe.cardRects[1]?.top || 0)) <= 2
+      && rewardProbe.cardRects.every((rect) => rect && rect.width >= 140 && rect.width <= 180)
       && rewardProbe.cardRects.every((rect) => rect && rect.bottom <= rewardProbe.actionsRect.bottom + 2)
       && /赛季裁定|章节归卷/.test(rewardProbe.titleText || '')
       && /赛季裁定|章节归卷|命盘档案|命盘问真/.test(rewardProbe.narrativeText || '')
@@ -644,7 +650,34 @@ async function probeRewardCtaViewport(page) {
   await page.evaluate(() => {
     if (!window.game || typeof game.showRewardScreen !== 'function') return;
     const lawId = typeof LAWS !== 'undefined' ? Object.keys(LAWS)[0] : null;
-    game.showRewardScreen(145, true, { stealLaw: lawId, stealChance: 1 }, 32, { insight: 8, karma: 3 });
+    const originalRewardCards = game.getRewardCardsForCurrentRun;
+    game.getRewardCardsForCurrentRun = () => [
+      {
+        id: 'reward-mobile-audit-strike',
+        name: '斩击',
+        type: 'attack',
+        cost: 1,
+        icon: '⚔️',
+        description: '造成 6 点伤害',
+        rarity: 'basic',
+        effects: [{ type: 'damage', value: 6, target: 'enemy' }],
+      },
+      {
+        id: 'reward-mobile-audit-reversal',
+        name: '逆转乾坤',
+        type: 'chance',
+        cost: 4,
+        icon: '🔄',
+        description: '与敌人交换当前生命值百分比',
+        rarity: 'legendary',
+        effects: [],
+      },
+    ];
+    try {
+      game.showRewardScreen(145, true, { stealLaw: lawId, stealChance: 1 }, 32, { insight: 8, karma: 3 });
+    } finally {
+      game.getRewardCardsForCurrentRun = originalRewardCards;
+    }
     window.scrollTo(0, 0);
   });
   await page.waitForTimeout(180);
@@ -678,6 +711,41 @@ async function probeRewardCtaViewport(page) {
     const chapterArcNode = expeditionPanel?.querySelector('[data-season-board-chapter-arc-reward="true"]') || null;
     const laneRewardButtons = Array.from(expeditionPanel?.querySelectorAll('[data-season-board-lane-reward-claim="true"]') || []);
     const handoffButtons = Array.from(expeditionPanel?.querySelectorAll('[data-season-board-handoff-cta="true"]') || []);
+    const mainRect = main?.getBoundingClientRect() || null;
+    const previewText = (el) => Array.from((el?.textContent || '').replace(/\s+/g, ' ').trim()).slice(0, 100).join('');
+    const overflowElements = mainRect
+      ? Array.from(main.querySelectorAll('*')).flatMap((el) => {
+        const rect = el.getBoundingClientRect();
+        const overflows = el.scrollWidth > el.clientWidth + 2
+          || rect.left < mainRect.left - 2
+          || rect.right > mainRect.right + 2;
+        if (!overflows) return [];
+        return [{
+          tag: el.tagName.toLowerCase(),
+          id: el.id || '',
+          className: typeof el.className === 'string' ? el.className : '',
+          text: previewText(el),
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+          rect: toRect(el),
+          childOverflow: Array.from(el.children).flatMap((child) => {
+            const childRect = child.getBoundingClientRect();
+            if (
+              child.scrollWidth <= child.clientWidth + 2
+              && childRect.left >= rect.left - 2
+              && childRect.right <= rect.right + 2
+            ) return [];
+            return [{
+              tag: child.tagName.toLowerCase(),
+              className: typeof child.className === 'string' ? child.className : '',
+              scrollWidth: child.scrollWidth,
+              clientWidth: child.clientWidth,
+              rect: toRect(child),
+            }];
+          }),
+        }];
+      }).slice(0, 12)
+      : [];
     return {
       viewportWidth: window.innerWidth,
       screenScrollWidth: rewardScreen?.scrollWidth || 0,
@@ -694,6 +762,7 @@ async function probeRewardCtaViewport(page) {
       chapterArcRect: toRect(chapterArcNode),
       laneRewardButtonRects: laneRewardButtons.map((button) => toRect(button)),
       handoffButtonRects: handoffButtons.map((button) => toRect(button)),
+      overflowElements,
       chipTexts: Array.from(expeditionPanel?.querySelectorAll('[data-season-board-chip]') || []).map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim()),
       chapterArcText: chapterArcNode?.textContent?.replace(/\s+/g, ' ').trim() || '',
     };
@@ -706,6 +775,7 @@ async function probeRewardCtaViewport(page) {
       && narrowProbe.mainScrollWidth <= narrowProbe.mainClientWidth + 2
       && narrowProbe.sideScrollWidth <= narrowProbe.sideClientWidth + 2
       && narrowProbe.panelScrollWidth <= narrowProbe.panelClientWidth + 2
+      && narrowProbe.overflowElements.length === 0
       && narrowProbe.mainRect?.right <= narrowProbe.viewportWidth + 2
       && narrowProbe.sideRect?.right <= narrowProbe.viewportWidth + 2
       && narrowProbe.panelRect?.right <= narrowProbe.viewportWidth + 2
@@ -717,6 +787,12 @@ async function probeRewardCtaViewport(page) {
     JSON.stringify(narrowProbe || null)
   );
   await safeAuditScreenshot(page, path.join(outDir, 'reward-mobile-360.png'), 'browser_reward_meta_mobile_audit', { timeout: 9000 });
+  await page.evaluate(() => {
+    const rewardContainer = document.querySelector('#reward-screen .reward-container');
+    if (rewardContainer) rewardContainer.scrollTop = 0;
+  });
+  await page.waitForTimeout(120);
+  await safeAuditScreenshot(page, path.join(outDir, 'reward-mobile-360-top.png'), 'browser_reward_meta_mobile_audit', { timeout: 9000 });
 
   add('no console errors were emitted during reward/meta mobile audit', consoleErrors.length === 0, JSON.stringify(consoleErrors));
 

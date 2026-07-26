@@ -1,5 +1,23 @@
 Original prompt: 进入全自动审查与修复模式，按顺序审查并修复 The Defier 的核心模块（battle/card effects、events/fateRing、PvP/网络同步、game/data），发现问题直接改、加防御性编程并闭环自检，最终输出整体修复结论。
 
+- 2026-07-26: 生产账号链路与关键交互恢复
+  - 本轮完成
+    - 注册与登录共用账号凭据策略，前端字段校验、提交态、失败态和安全记录统一为玩家可读文案；真实后端浏览器 smoke 覆盖强密码注册、登录、云存档与账号状态恢复。
+    - 修复引导弹窗焦点锁、Escape 关闭、战斗异步选择、移动端布局与奖励页交互；真人 PVP 将可信客户端提示和外部错误脱敏通道分离，并补强前台恢复、旧连接释放和真实滚动验收。
+    - 奖励页移动端门禁现会真实断言所有元素均无横向溢出；真人 PVP 两条移动端门禁会等待 deferred 模块完成挂载、切换到排行榜并确认数据就绪后再进入练习局，避免固定延迟造成误报。
+    - 生产后端 rsync 将根目录 `node_modules` 入口整体排除，兼容本地入口为符号链接的情况；SQLite 主库、WAL/SHM 与后端日志继续保留，不会被 `--delete` 清理。
+    - `AGENTS.md` 已将后续 subagent 默认规格更新为 `gpt-5.6-sol + ultra`。
+  - 已验证
+    - 完整 Node 门禁与本地生产构建在变基后的产品状态通过；发布门禁运行过程中发现的两处浏览器审计竞态只涉及测试代码，均已以等待真实页面状态替代固定时序，并由定向浏览器回归验证。
+    - fresh 完整发布门禁 `output/release-browser-audits-prod-auth-recovery-full-final-68` 最终汇总 34/34 模块、1531 findings、809 张截图，0 failed、0 console error，missing / duplicate / unknown module 均为空。
+    - 奖励页 360px fresh 报告为 8/8 findings，页面与主区域宽度均等于视口且 `overflowElements` 为空；移动端 PVP 主流程与结算回流两条定向门禁均为 0 failed、0 console error。
+    - fresh 真人 PVP 浏览器审计 `output/pvp-live-player-copy-scroll-final-74` 为 154/154 findings、0 failed、0 console error；390px 联机面板以真实 wheel 输入从顶部滚到操作区，底部按钮均可点击。
+    - 生产后端同步 dry-run 已确认不会删除远端依赖、数据库 sidecar 或日志；新增部署安全门禁锁定这些排除规则。
+    - `gpt-5.6-sol + ultra` 挑战者发现奖励页门禁曾收集溢出元素但未断言的假绿问题；实现与门禁均已修复，其余变基集成、账号链路和 PVP 关键边界未发现剩余 actionable P1/P2。
+    - 最终同规格挑战者补查发现部署手册仍保留目录型 `node_modules/` 排除，以及手工汇总缺少 run-id 时会丢失新鲜度约束；两项均已修复并纳入门禁，`release-1785064277-8074` 的 34 个模块已重新汇总且 run-id 完整一致，复核确认无剩余 actionable P1/P2。
+  - 当前结论
+    - 功能修复、变基集成、fresh 完整浏览器门禁和挑战者终审已收口；待最终提交态 Node / 构建复验通过后，执行生产备份、部署和线上真实浏览器验收。
+
 - 2026-07-15: V11-S114 权威战局 · 敌策读构与战后校正 V1
   - 本轮完成
     - 权威内容目录提升为不可变 `authoritative-trials-v9`，协议、schema 与既有命令面保持不变；敌策 V1 为代表敌人配置三套服务端私有决策策略，前两个玩家回合固定沿用基础敌意，第三个玩家回合是全场唯一读构窗口，之后回到基础循环。

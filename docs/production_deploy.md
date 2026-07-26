@@ -55,7 +55,7 @@ rsync -az .site/ cloud119:/www/wwwroot/
 
 ```bash
 rsync -az --delete \
-  --exclude='node_modules/' \
+  --exclude='/node_modules' \
   --exclude='db/*.sqlite' \
   --exclude='db/*.sqlite-*' \
   --exclude='backend.log' \
@@ -126,7 +126,7 @@ CONFIRM_PROD_DEPLOY=1 CONFIRM_PROD=1 npm run deploy:prod
 1. `npm run test:release:local`
 2. 远端前端和后端备份
 3. `rsync -az .site/ cloud119:/www/wwwroot/`
-4. `rsync -az --delete --exclude='node_modules/' --exclude='db/*.sqlite' --exclude='db/*.sqlite-*' --exclude='backend.log' server/ cloud119:/www/server/the-defier-backend/`
+4. `rsync -az --delete --exclude='/node_modules' --exclude='db/*.sqlite' --exclude='db/*.sqlite-*' --exclude='backend.log' server/ cloud119:/www/server/the-defier-backend/`
 5. `systemctl restart the-defier-backend`
 6. `npm run test:prod:read -- cloud119 https://080305.xyz`
 7. `npm run test:prod:env -- cloud119`

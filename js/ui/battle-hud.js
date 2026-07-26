@@ -310,6 +310,19 @@ import { escapeAttr as importedEscapeAttr, escapeHtml as importedEscapeHtml } fr
                 <span class="battle-command-spirit-charge">${escapeHtml(spirit.chargeText || '')}</span>
             </span>
         ` : '';
+    const spiritActionButton = spirit ? `
+                    <button type="button"
+                            class="battle-advisor-spirit-btn ${spirit.ready ? 'ready' : ''}"
+                            ${spirit.ready ? '' : 'disabled'}
+                            data-action="activate-spirit-companion">
+                        ${spirit.ready ? `释放 ${escapeHtml(spirit.activeLabel || '灵契主动')}` : `蓄能中 ${escapeHtml(spirit.chargeText || '')}`}
+                    </button>
+        ` : '';
+    const spiritReadyAction = spirit?.ready ? `
+            <div class="battle-advisor-spirit-quick">
+                ${spiritActionButton}
+            </div>
+        ` : '';
     const spiritPanel = spirit ? `
             <div class="battle-advisor-block battle-advisor-spirit-block">
                 <div class="battle-advisor-section-head">
@@ -329,12 +342,7 @@ import { escapeAttr as importedEscapeAttr, escapeHtml as importedEscapeHtml } fr
                     <div class="battle-advisor-spirit-track">
                         <span class="battle-advisor-spirit-fill" style="width:${Math.max(0, Math.min(100, Math.floor(Number(spirit.progress) || 0)))}%"></span>
                     </div>
-                    <button type="button"
-                            class="battle-advisor-spirit-btn ${spirit.ready ? 'ready' : ''}"
-                            ${spirit.ready ? '' : 'disabled'}
-                            data-action="activate-spirit-companion">
-                        ${spirit.ready ? `释放 ${escapeHtml(spirit.activeLabel || '灵契主动')}` : `蓄能中 ${escapeHtml(spirit.chargeText || '')}`}
-                    </button>
+                    ${spirit.ready ? '' : spiritActionButton}
                 </div>
             </div>
         ` : '';
@@ -347,6 +355,7 @@ import { escapeAttr as importedEscapeAttr, escapeHtml as importedEscapeHtml } fr
             `).join('') : '';
     const executionChainIndex = advisor.executionChain && advisor.executionChain.index != null && Number.isFinite(Number(advisor.executionChain.index)) ? Math.floor(Number(advisor.executionChain.index)) : -1;
     const advisorBody = `
+            ${spiritReadyAction}
             <div class="battle-advisor-focus">
                 <div class="battle-advisor-threat-list">${threatChips}</div>
                 <p class="battle-advisor-line battle-advisor-recommend">建议回路：${escapeHtml(advisor.recommendation?.label || '')} · ${escapeHtml(advisor.recommendation?.desc || '')}</p>

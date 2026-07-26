@@ -543,11 +543,34 @@ function add(name, pass, detail = '') {
     const hand = document.getElementById('hand-cards');
     const handCard = hand?.querySelector('.card');
     const chipRect = rectObj(chip);
+    const buttonRectBeforeScroll = rectObj(button);
     const buttonDocRectBeforeScroll = absoluteRect(button);
     const endTurnDocRect = absoluteRect(endTurn);
     const handDocRect = absoluteRect(hand);
     const handCardDocRect = absoluteRect(handCard);
-    if (button && typeof button.scrollIntoView === 'function') {
+    const buttonPointBeforeScroll = buttonRectBeforeScroll ? {
+      x: Math.round(buttonRectBeforeScroll.left + buttonRectBeforeScroll.width / 2),
+      y: Math.round(buttonRectBeforeScroll.top + buttonRectBeforeScroll.height / 2),
+    } : null;
+    const topAtButtonBeforeScroll = buttonPointBeforeScroll
+      && buttonPointBeforeScroll.x >= 0
+      && buttonPointBeforeScroll.y >= 0
+      && buttonPointBeforeScroll.x <= window.innerWidth
+      && buttonPointBeforeScroll.y <= window.innerHeight
+      ? document.elementFromPoint(buttonPointBeforeScroll.x, buttonPointBeforeScroll.y)
+      : null;
+    const buttonInitiallyTopHit = !!(button && topAtButtonBeforeScroll
+      && (topAtButtonBeforeScroll === button || button.contains(topAtButtonBeforeScroll)));
+    const buttonInitiallyInViewport = !!(buttonRectBeforeScroll
+      && buttonRectBeforeScroll.top >= 0
+      && buttonRectBeforeScroll.right <= window.innerWidth - 6
+      && buttonRectBeforeScroll.left >= 6
+      && buttonRectBeforeScroll.bottom <= window.innerHeight - 6);
+    if (
+      button
+      && (!buttonInitiallyTopHit || !buttonInitiallyInViewport)
+      && typeof button.scrollIntoView === 'function'
+    ) {
       button.scrollIntoView({ block: 'center', inline: 'nearest' });
     }
     const buttonRect = rectObj(button);
@@ -561,10 +584,13 @@ function add(name, pass, detail = '') {
       buttonText: button ? (button.textContent || '').replace(/\s+/g, ' ').trim() : '',
       chipRect,
       buttonRect,
+      buttonRectBeforeScroll,
       buttonDocRectBeforeScroll,
       endTurnDocRect,
       handDocRect,
       handCardDocRect,
+      buttonInitiallyTopHit,
+      buttonInitiallyInViewport,
       payloadSpiritCharge: payload?.player?.spiritCharge || null,
       payloadSpirit: payload?.player?.spiritCompanion || null,
       ok:
@@ -578,6 +604,8 @@ function add(name, pass, detail = '') {
         !button.disabled &&
         /释放/.test(button.textContent || '') &&
         /5\/5/.test(chip.textContent || '') &&
+        buttonInitiallyTopHit &&
+        buttonInitiallyInViewport &&
         buttonRect.top >= 0 &&
         buttonRect.right <= window.innerWidth - 6 &&
         buttonRect.left >= 6 &&
@@ -1174,6 +1202,30 @@ function add(name, pass, detail = '') {
     const rect = content ? content.getBoundingClientRect() : null;
     const choices = Array.from(document.querySelectorAll('#event-choices .event-choice'));
     const choiceTexts = choices.map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim());
+    const lastChoice = choices.at(-1) || null;
+    if (lastChoice && typeof lastChoice.scrollIntoView === 'function') {
+      lastChoice.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    const body = modal ? modal.querySelector('.event-body') : null;
+    const bodyRect = body ? body.getBoundingClientRect() : null;
+    const lastChoiceRect = lastChoice ? lastChoice.getBoundingClientRect() : null;
+    const lastChoicePoint = lastChoiceRect ? {
+      x: Math.round(lastChoiceRect.left + lastChoiceRect.width / 2),
+      y: Math.round(lastChoiceRect.top + lastChoiceRect.height / 2),
+    } : null;
+    const topAtLastChoice = lastChoicePoint
+      && lastChoicePoint.x >= 0
+      && lastChoicePoint.y >= 0
+      && lastChoicePoint.x <= window.innerWidth
+      && lastChoicePoint.y <= window.innerHeight
+      ? document.elementFromPoint(lastChoicePoint.x, lastChoicePoint.y)
+      : null;
+    const lastChoiceTopHit = !!(lastChoice && topAtLastChoice
+      && (topAtLastChoice === lastChoice || lastChoice.contains(topAtLastChoice)));
+    const lastChoiceReachable = !!(bodyRect && lastChoiceRect
+      && lastChoiceRect.top >= bodyRect.top - 1
+      && lastChoiceRect.bottom <= bodyRect.bottom + 1
+      && lastChoiceTopHit);
     return {
       choiceCount: choices.length,
       hasCardLimit: choiceTexts.some((text) => text.includes('剑心限令')),
@@ -1185,6 +1237,25 @@ function add(name, pass, detail = '') {
       top: rect ? rect.top : null,
       bottom: rect ? rect.bottom : null,
       height: rect ? rect.height : null,
+      lastChoiceText: lastChoice ? (lastChoice.textContent || '').replace(/\s+/g, ' ').trim() : '',
+      lastChoiceRect: lastChoiceRect ? {
+        left: lastChoiceRect.left,
+        right: lastChoiceRect.right,
+        top: lastChoiceRect.top,
+        bottom: lastChoiceRect.bottom,
+        width: lastChoiceRect.width,
+        height: lastChoiceRect.height,
+      } : null,
+      eventBodyRect: bodyRect ? {
+        left: bodyRect.left,
+        right: bodyRect.right,
+        top: bodyRect.top,
+        bottom: bodyRect.bottom,
+        width: bodyRect.width,
+        height: bodyRect.height,
+      } : null,
+      lastChoiceTopHit,
+      lastChoiceReachable,
       ok: !!content &&
         !!rect &&
         rect.top >= 8 &&
@@ -1196,7 +1267,8 @@ function add(name, pass, detail = '') {
         choiceTexts.some((text) => text.includes('秘宝回响')) &&
         choiceTexts.some((text) => text.includes('6 回合内取胜') && text.includes('最多打出 8 张牌')) &&
         choiceTexts.some((text) => text.includes('护心证道')) &&
-        choiceTexts.some((text) => text.includes('胜利时生命') && text.includes('70%'))
+        choiceTexts.some((text) => text.includes('胜利时生命') && text.includes('70%')) &&
+        lastChoiceReachable
     };
   });
 

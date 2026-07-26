@@ -2129,18 +2129,22 @@
             <div class="auth-form">
                 <div class="form-group" style="margin-bottom: 15px;">
                     <input type="text" id="auth-username" placeholder="道号 (用户名)"
+                        autocomplete="username" autocapitalize="none" spellcheck="false"
+                        aria-describedby="auth-username-note auth-message"
                         style="width: 100%; padding: 10px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: white; border-radius: 4px;">
+                    <small id="auth-username-note" class="auth-password-note">新道号需 3-24 个字符，仅支持字母、数字、下划线和连字符。</small>
                 </div>
                 <div class="form-group" style="margin-bottom: 20px;">
                     <input type="password" id="auth-password" placeholder="密语 (密码)"
+                        autocomplete="current-password" aria-describedby="auth-password-note auth-message"
                         style="width: 100%; padding: 10px; background: rgba(0,0,0,0.3); border: 1px solid var(--border-color); color: white; border-radius: 4px;">
-                    <small class="auth-password-note">新密语需 8-72 字节，并包含字母、数字或符号中的至少两类。</small>
+                    <small id="auth-password-note" class="auth-password-note">新注册不能使用 123456；密语需 8-72 字节，并包含字母、数字或符号中的至少两类。既有账号仍可直接登录。</small>
                 </div>
                 <div class="auth-actions" style="display: flex; gap: 10px; justify-content: center;">
                     <button id="login-btn-modal" class="menu-btn primary small" onclick="game.handleLogin()">登录</button>
                     <button id="register-btn-modal" class="menu-btn small" onclick="game.handleRegister()">注册</button>
                 </div>
-                <p id="auth-message"
+                <p id="auth-message" role="status" aria-live="polite" aria-atomic="true"
                     style="color: #ff6b6b; font-size: 0.9rem; margin-top: 15px; min-height: 1.2em; text-align: center;">
                 </p>
             </div>

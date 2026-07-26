@@ -74,6 +74,18 @@ const originalGetLiveSession = PVPScene.getLiveSession.bind(PVPScene);
 const originalGetLiveAuthUser = PVPScene.getLiveAuthUser.bind(PVPScene);
 const originalGetGameRef = PVPScene.getGameRef.bind(PVPScene);
 
+const trustedReplayHint = '脱敏战报链接已生成：https://080305.xyz/?pvpReplayShare=pvplrs-local-copy';
+assert.equal(
+  PVPScene.formatLiveInlineHint(`  ${trustedReplayHint}  `),
+  trustedReplayHint,
+  'trusted client-authored live hints should retain player-usable links while normalizing whitespace',
+);
+assert.equal(
+  PVPScene.formatLivePlayerMessage('HTTP 500 payload token leaked from /api/pvp/live'),
+  '联机暂时不可用，请稍后重试。',
+  'external live errors should still be reduced to safe player-facing copy before entering the trusted hint channel',
+);
+
 PVPScene.getLiveAuthUser = () => ({
   objectId: 'live-ui-runtime-user',
   username: '真人审计员'

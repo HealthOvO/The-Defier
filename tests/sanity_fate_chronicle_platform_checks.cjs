@@ -183,12 +183,34 @@ function assertNoPrivateBranchFields(value, label) {
   });
 }
 
+function getRouteDifficulty(choice) {
+  const value = Number(choice?.routeContract?.difficultyRating);
+  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+}
+
+function pickLowestRiskRouteChoice(projection) {
+  const choices = Array.isArray(projection?.route?.choices) ? projection.route.choices : [];
+  assert(choices.length > 0, 'fate chronicle route projection must expose at least one selectable node');
+  const choice = choices.slice().sort((left, right) =>
+    getRouteDifficulty(left) - getRouteDifficulty(right)
+    || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''))
+  )[0];
+  assert(choice?.nodeId, 'fate chronicle low-risk route must expose nodeId');
+  assert.strictEqual(
+    getRouteDifficulty(choice),
+    Math.min(...choices.map(getRouteDifficulty)),
+    'fate chronicle fallback driver must select the lowest difficulty route contract'
+  );
+  return choice;
+}
+
 function chooseCommand(projection, { preferredBranchId = '' } = {}) {
   if (projection.phase === 'route') {
     const preferred = preferredBranchId
       ? projection.route.choices.find(choice => choice.chapterBranch?.branchId === preferredBranchId)
       : null;
-    return ['select_node', { nodeId: (preferred || projection.route.choices[0]).nodeId }];
+    const choice = preferred || pickLowestRiskRouteChoice(projection);
+    return ['select_node', { nodeId: choice.nodeId }];
   }
   if (projection.phase === 'reward') {
     const reward = (projection.player.hp < 22

@@ -47,7 +47,7 @@ rsync -az .site/ "$HOST:$WEB_ROOT/"
 
 echo "[prod-deploy] Syncing backend code to $HOST:$BACKEND_DIR/."
 rsync -az --delete \
-  --exclude='node_modules/' \
+  --exclude='/node_modules' \
   --exclude='db/*.sqlite' \
   --exclude='db/*.sqlite-*' \
   --exclude='backend.log' \

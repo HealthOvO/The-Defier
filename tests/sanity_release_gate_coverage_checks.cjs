@@ -26,6 +26,7 @@ const backendClientSource = read('js/services/backend-client.js');
 const browserAudit = read('tests/browser_audit.mjs');
 const browserPvpAudit = read('tests/browser_pvp_audit.mjs');
 const browserPvpMobileAudit = read('tests/browser_pvp_mobile_audit.mjs');
+const browserPvpMobileResultAudit = read('tests/browser_pvp_mobile_result_audit.mjs');
 const browserPvpLiveAudit = read('tests/browser_pvp_live_audit.mjs');
 const browserPvpLiveRealSmoke = read('tests/browser_pvp_live_real_backend_smoke.mjs');
 const browserAuthoritativeRunsRealSmoke = read('tests/browser_authoritative_runs_real_backend_smoke.mjs');
@@ -632,6 +633,7 @@ assert.match(
   [authoritativeRunsPlatformChecks, 'settle must mint a single server_authoritative progression event'],
   [authoritativeRunsPlatformChecks, 'expiredDuplicateAction'],
   [authoritativeRunsPlatformChecks, 'expiredActiveRuns'],
+  [authoritativeRunsPlatformChecks, 'challenge replay route must prefer lower difficulty'],
   [authoritativeRunsClientChecks, 'failed action must not advance the confirmed projection'],
   [authoritativeRunsClientChecks, 'reset should invalidate every in-flight projection request'],
   [authoritativeRunsUiChecks, 'terminal new-run action should bypass the cached begin id'],
@@ -664,6 +666,7 @@ assert.match(
   [challengeLadderClientChecks, 'account churn should suppress the stale ladder response'],
   [challengeLadderPlatformChecks, 'same attempt slot across accounts should share one ladder seed fingerprint'],
   [challengeLadderPlatformChecks, 'cross-process reward claims with distinct mutations should mint one ledger entry'],
+  [challengeLadderPlatformChecks, 'challenge ladder driver must select the lowest difficulty route contract'],
   [challengeLadderDocumentation, '离线练习，不计正式榜'],
 ].forEach(([source, needle]) => {
   assert.ok(source.includes(needle), `challenge ladder V1 should pin release marker: ${needle}`);
@@ -703,6 +706,7 @@ assert.match(
   [worldRiftPlatformChecks, 'reward claims queued across claimEndsAt must not mint late ledger entries'],
   [worldRiftPlatformChecks, 'unauthenticated callers must not get an ops-token validity oracle'],
   [worldRiftPlatformChecks, 'echo submissions must not change cleared world damage'],
+  [worldRiftPlatformChecks, 'world rift driver must select the lowest difficulty route contract'],
   [worldRiftDirectivePlatformChecks, 'authoritative submit derives directive deltas from receipt summary and remains idempotent'],
   [authoritativeRunsMigrationChecks, 'v9 restart must preserve live authoritative-run data while adding world-rift tables'],
   [worldRiftDocumentation, '没有末刀奖励'],
@@ -756,6 +760,7 @@ assert.match(
   [fateChroniclePlatformChecks, "expectReason(weeklyUnsigned, 400, 'missing-signature')"],
   [fateChroniclePlatformChecks, "expectReason(weeklyLegacySignature, 400, 'route-bound-signature-required')"],
   [fateChroniclePlatformChecks, "expectReason(weeklyWrongRouteSignature, 403, 'session-signature-mismatch')"],
+  [fateChroniclePlatformChecks, 'fate chronicle fallback driver must select the lowest difficulty route contract'],
   [weeklyArchivePlatformChecks, 'Weekly archive platform checks passed.'],
   [fateChronicleClientChecks, 'a read started before a mutation must not overwrite mutation state'],
   [fateChronicleUiChecks, 'v2 2/3 must not expose the chapter full-oath reward as claimable'],
@@ -1121,10 +1126,23 @@ const browserAutomationBootAudit = read('tests/browser_automation_boot_audit.mjs
   'afterClose',
   'closeButtonTopHit',
   'treasure-bag-alert-stack-invalid',
+  "if (modal.id === 'treasure-bag-modal') modal.style.display = '';",
 ].forEach((needle) => {
   assert.ok(
     layoutAudit.includes(needle),
     `frontend layout audit should cover treasure bag alert stack marker: ${needle}`,
+  );
+});
+
+[
+  "el?.closest?.('details:not([open])')",
+  "closedDetails.querySelector(':scope > summary')",
+  'const overlapRatio = area / targetArea',
+  'area > 144 && overlapRatio > 0.05',
+].forEach((needle) => {
+  assert.ok(
+    layoutAudit.includes(needle),
+    `frontend layout audit should reject hidden disclosure controls and only fail meaningful overlay coverage: ${needle}`,
   );
 });
 
@@ -1359,6 +1377,10 @@ assert.strictEqual(
   'challenge ladder GET current returns initial allowance before any formal run',
   'challenge hub global UI shows formal attempts and official ladder copy before submission',
   'global formal surface uses the server rotation and excludes legacy local rewards',
+  'getExpectedChallengeScoringCopy',
+  'ladderCurrentBefore?.rotation?.scoring?.mode',
+  'challengeHubBefore.summaryText.includes(ladderScoringCopy.modeLabel)',
+  'challengeHubBefore.rulesText.includes(ladderScoringCopy.formulaLabel)',
   'formal challenge ladder attempt binds a server-authoritative run',
   'full browser reload resumes the same server run',
   'challenge ladder real UI exercises targeted upgrade and bounded trim',
@@ -1420,6 +1442,9 @@ assert.strictEqual(
   'account B refresh sees the same shared relay route and second-leg claim affordance',
   'account B claims the subsequent relay baton into its own real authoritative run',
   'shared route persists while HP and deck state remain isolated between legs',
+  '只共享路线、棒次与权威摘要，不转移战斗状态',
+  'memberCountAtLeast',
+  'relay expedition driver must select the lowest difficulty route contract',
   'real browser console errors are empty',
 ].forEach((needle) => {
   assert.ok(browserRelayExpeditionRealSmoke.includes(needle), `relay expedition real browser gate should pin marker: ${needle}`);
@@ -1521,6 +1546,27 @@ assert.strictEqual(
 });
 
 [
+  'registration UI validates account and password policy before sending register requests',
+  'runRegistrationValidationProbe',
+  'requestBlocked: requestCount === 0',
+  'messageFresh: validationState.message.length > 0',
+  'validationFieldMatched: validationState.validationField === testCase.field',
+  'targetMarkedInvalid:',
+  'reentrantModalResult.passwordLength === 9',
+  'reentrantModalResult.usernameMaxLength === -1',
+  'existing legacy account with a six-digit password still logs in through the real backend UI',
+  'seedLegacyPasswordAccount',
+  'UPDATE users SET password_hash = ? WHERE id = ?',
+  'runLegacyPasswordBackendLoginProbe',
+  'loginResponseProbe',
+  'legacyPasswordLoginProbe.passwordLength === 6',
+  'legacyPasswordLoginProbe.cloudReadSucceeded',
+  "username: String(body.username || '')",
+  "passwordLength: String(body.password || '').length",
+  'if (!findings.some(item => item.name === name)) add(name, false, failureDetail)',
+  'const REQUIRED_FINDINGS = [',
+  'ensureRequiredFindings();',
+  'required auth UI cloud finding was not recorded',
   'logged-in account control opens security hub and logout-all confirms once before clearing session',
   'login from live PVP defers save-slot selection until returning to the main menu',
   'pendingSaveSlotSelection',
@@ -1542,6 +1588,61 @@ assert.strictEqual(
     `auth UI cloud smoke should exercise the logged-in logout control through real clicks: ${needle}`,
   );
 });
+const registrationValidationFindingIndex = browserAuthUiCloudSmoke.indexOf(`add(
+    REGISTRATION_VALIDATION_FINDING`);
+const legacyPasswordLoginFindingIndex = browserAuthUiCloudSmoke.indexOf(`add(
+    LEGACY_PASSWORD_LOGIN_FINDING`);
+const broaderCloudSmokeIndex = browserAuthUiCloudSmoke.indexOf('const result = await runSmoke(page, browser)');
+assert.ok(
+  registrationValidationFindingIndex >= 0
+    && broaderCloudSmokeIndex >= 0
+    && registrationValidationFindingIndex < broaderCloudSmokeIndex,
+  'registration validation evidence should be recorded before the broader cloud smoke can fail',
+);
+assert.ok(
+  legacyPasswordLoginFindingIndex >= 0
+    && broaderCloudSmokeIndex >= 0
+    && legacyPasswordLoginFindingIndex < broaderCloudSmokeIndex,
+  'legacy password evidence should be recorded before the broader cloud smoke can fail',
+);
+const registerCapture = browserAuthUiCloudSmoke.match(/registerCalls\.push\(\{([\s\S]*?)\n\s*\}\);/);
+assert.ok(registerCapture, 'registration request capture should remain present');
+const registerCaptureKeys = [...registerCapture[1].matchAll(/^\s*([A-Za-z_$][\w$]*)\s*:/gm)]
+  .map(match => match[1])
+  .sort();
+assert.deepStrictEqual(
+  registerCaptureKeys,
+  ['method', 'passwordLength', 'url', 'username'],
+  'registration request reports may only persist the approved sanitized fields',
+);
+[
+  'function assertCredentialSafeReport(report)',
+  "'password'",
+  "'token'",
+  "'sessiontoken'",
+  "'deviceid'",
+  "'devicename'",
+  "'body'",
+  "'postdata'",
+  'const embeddedForbiddenKey = /',
+  'embeddedForbiddenKey.test(value)',
+  "inspect(JSON.parse(trimmed), `${location}<json>`)",
+  'function verifyCredentialSafeReportGuard()',
+  'registration failed: ${JSON.stringify({ user: { sessionToken:',
+  'verifyCredentialSafeReportGuard();',
+].forEach((needle) => {
+  assert.ok(
+    browserAuthUiCloudSmoke.includes(needle),
+    `auth UI cloud report should recursively reject credential-bearing keys: ${needle}`,
+  );
+});
+const writeReportBody = browserAuthUiCloudSmoke.match(/function writeReport\(\) \{([\s\S]*?)\n\}/)?.[1] || '';
+const credentialCheckIndex = writeReportBody.indexOf('assertCredentialSafeReport(report)');
+const reportWriteIndex = writeReportBody.indexOf('fs.writeFileSync(');
+assert.ok(
+  credentialCheckIndex >= 0 && reportWriteIndex > credentialCheckIndex,
+  'auth UI cloud report must run the credential check immediately before writing the report',
+);
 assert.ok(
   !browserAuthUiCloudSmoke.includes('expectLogoutAuthorizationRace'),
   'auth UI cloud smoke must not suppress PVP authorization failures during logout-all',
@@ -1558,6 +1659,16 @@ assert.ok(
 });
 
 [
+  'reward mobile layout keeps both choices visible together above one readable metadata flow',
+  'cardRailDisplay',
+  'cardRailGridTemplateColumns',
+  "rewardProbe.cardRailDisplay === 'grid'",
+  'rewardProbe.cardRailScrollWidth <= rewardProbe.cardRailClientWidth + 2',
+  'rewardProbe.cardRects[1]?.right <= rewardProbe.cardRailRect.right + 2',
+  "id: 'reward-mobile-audit-reversal'",
+  'narrowProbe.mainScrollWidth <= narrowProbe.mainClientWidth + 2',
+  'narrowProbe.overflowElements.length === 0',
+  'reward-mobile-360-top.png',
   'reward mobile metadata disclosures default closed and expand through real summary clicks',
   "page.locator('#reward-expedition-meta > summary')",
   "page.locator('#reward-run-path-meta > summary')",
@@ -1636,6 +1747,35 @@ try {
       },
       encoding: 'utf8',
     },
+  );
+
+  writeFixtureReport('current-release-run');
+  const missingRunIdSummary = childProcess.spawnSync(
+    process.execPath,
+    [
+      'tests/summarize_browser_release_reports.cjs',
+      releaseSummaryFixtureRoot,
+      'http://127.0.0.1:4173',
+    ],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        EXPECTED_RELEASE_MODULES: 'core',
+        BROWSER_RELEASE_RUN_ID: '',
+      },
+      encoding: 'utf8',
+    },
+  );
+  assert.notStrictEqual(
+    missingRunIdSummary.status,
+    0,
+    'browser release summary should reject a missing run id before accepting existing reports',
+  );
+  assert.match(
+    `${missingRunIdSummary.stdout || ''}\n${missingRunIdSummary.stderr || ''}`,
+    /BROWSER_RELEASE_RUN_ID is required/,
+    'browser release summary should explain that freshness requires a run id',
   );
 
   writeFixtureReport('old-release-run');
@@ -1869,6 +2009,10 @@ assert.ok(
   'data-live-connection-tempo',
   'data-live-connection-tempo-state',
   'data-live-tempo-action="refresh-match"',
+  "['waiting', 'matched', 'setup', 'active', 'sync_required'].includes(phase)",
+  "locator('[data-live-pvp-root] [data-live-action=\"refresh-match\"]').click",
+  "getAttribute('data-live-auth-state') === 'authenticated'",
+  "window.PVPService.getCurrentUserSafe = () => ({",
   'pvp-live-connection-tempo-v1',
   'data-live-social-panel',
   'data-live-emote',
@@ -2271,6 +2415,9 @@ assert.ok(
   'live UI mobile renders post-match loadout recommendation card readably',
   'live UI mobile renders post-match next-step guide readably',
   'live UI mobile post-match practice handoff keeps public selection plan accessible and scroll-safe',
+  'mobilePage.mouse.wheel(0, 900)',
+  'liveOverflowY',
+  'scene.stopLiveHeartbeat?.()',
   'pvplm-browser-live-mobile',
   "mobilePostReviewPracticeProbe.targetReach.every(item => item.reachable === true)",
   'live UI should not call legacy PVP matching or settlement',
@@ -2285,6 +2432,17 @@ assert.ok(
   assert.ok(
     browserPvpLiveAudit.includes(needle),
     `live PVP browser audit should pin UI wiring marker: ${needle}`,
+  );
+});
+
+[
+  'formatLiveInlineHint(message = \'\')',
+  'this.formatLiveInlineHint(this.liveInlineHint)',
+  'this.formatLivePlayerMessage(nextState.lastError.message)',
+].forEach((needle) => {
+  assert.ok(
+    pvpSceneSource.includes(needle),
+    `PVPScene should separate trusted inline hints from sanitized external errors: ${needle}`,
   );
 });
 
@@ -5214,23 +5372,50 @@ assert.ok(
   '镜像练习|锁定练习|榜位直约',
   '!/镜像演武/.test(rankingCopyProbe.text)',
   '!/镜像演武/.test(focusDuelProbe.challengeIntent)',
+  '!window.game?.activeDeferredModuleAction',
+  "page.locator('#pvp-tab-ranking').click({ timeout: 5000 })",
 ].forEach((needle) => {
   assert.ok(
     browserPvpAudit.includes(needle),
     `browser PVP audit should cover ranking copy marker: ${needle}`,
   );
 });
+assert.ok(
+  !/page\.click\('#pvp-btn'[\s\S]{0,200}waitForTimeout\(700\)/.test(browserPvpAudit),
+  'browser PVP audit must wait for deferred module readiness instead of using a fixed launch delay',
+);
 
 [
   'pvp mobile ranking runtime copy uses mirror practice wording',
   '镜像练习|锁定练习|榜位直约',
   '!/镜像演武/.test(rankingCopyProbe.text)',
+  '!window.game?.activeDeferredModuleAction',
+  "page.locator('#pvp-tab-ranking').click({ timeout: 5000 })",
+  "page.locator('#tab-ranking [data-pvp-legacy-practice]').click({ timeout: 5000 })",
 ].forEach((needle) => {
   assert.ok(
     browserPvpMobileAudit.includes(needle),
     `browser PVP mobile audit should cover ranking copy marker: ${needle}`,
   );
 });
+assert.ok(
+  !/page\.click\('#pvp-btn'[\s\S]{0,200}waitForTimeout\(700\)/.test(browserPvpMobileAudit),
+  'browser PVP mobile audit must wait for deferred module readiness instead of using a fixed launch delay',
+);
+[
+  '!window.game?.activeDeferredModuleAction',
+  "page.locator('#pvp-tab-ranking').click({ timeout: 5000 })",
+  "page.locator('#tab-ranking [data-pvp-legacy-practice]').click({ timeout: 5000 })",
+].forEach((needle) => {
+  assert.ok(
+    browserPvpMobileResultAudit.includes(needle),
+    `browser PVP mobile result audit should wait for the loaded ranking surface: ${needle}`,
+  );
+});
+assert.ok(
+  !/page\.click\('#pvp-btn'[\s\S]{0,200}waitForTimeout\(700\)/.test(browserPvpMobileResultAudit),
+  'browser PVP mobile result audit must wait for deferred module readiness instead of using a fixed launch delay',
+);
 
 [
   'avatar should be a display glyph, not an asset path',
@@ -5429,6 +5614,33 @@ assert.ok(
 });
 
 [
+  'scout pack draft uses localized rarity tags and stable icon layout',
+  'shop purification supports keyboard selection and shared modal focus',
+  'shop purification locks dismissal until its delayed commit finishes',
+  'endless paranoia panel and selection flow are visible and actionable',
+  'endless boon requires a keyboard-accessible choice before progression continues',
+  'escapeBlocked',
+  'programmaticCloseBlocked',
+  'modal.__modalDismissible === false',
+  "await page.keyboard.press('Escape')",
+].forEach((needle) => {
+  assert.ok(
+    browserFeatureAudit.includes(needle),
+    `browser feature audit should cover mandatory modal lifecycle marker: ${needle}`,
+  );
+});
+
+[
+  "purification.__modalDismissible === false",
+  "options.forcePurification !== true",
+].forEach((needle) => {
+  assert.ok(
+    gameSource.includes(needle),
+    `game modal closure should preserve the purification commit lock marker: ${needle}`,
+  );
+});
+
+[
   'Utils.showShopServiceDetail(service, this.buildShopServiceDetailMeta(service, activeTab))',
   "event.target.closest('.buy-btn')",
 ].forEach((needle) => {
@@ -5447,6 +5659,10 @@ assert.ok(
   'data-core-loop-rail="battle"',
   'battleLoopRail',
   '胜利后进入战利结算，再回章节地图',
+  'buttonInitiallyTopHit',
+  'buttonInitiallyInViewport',
+  'lastChoiceReachable',
+  'lastChoiceTopHit',
 ].forEach((needle) => {
   assert.ok(
     browserMobileAudit.includes(needle),

@@ -448,7 +448,7 @@ export class EventView {
       }
       choicesEl.appendChild(btn);
     });
-    modal.classList.add('active');
+    this.game.openModalWithFocus(modal, '.event-choice:not(.disabled)');
   }
   describeTreasureWorkshopStatus(treasure) {
     if (!treasure || !treasure.data || typeof treasure.data !== 'object') return '';

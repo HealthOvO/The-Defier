@@ -75,15 +75,24 @@ async function clickRuneTab(page, label) {
   }
 
   await page.click('#pvp-btn', { timeout: 5000, force: true });
-  await page.waitForTimeout(700);
-  await clickRuneTab(page, '天道榜');
-  await page.waitForTimeout(400);
+  await page.waitForFunction(() => (
+    !!window.PVPScene
+    && !window.game?.activeDeferredModuleAction
+    && !document.querySelector('#pvp-screen[data-deferred-module="pvp"]')
+    && !document.querySelector('#pvp-screen [data-pvp-loading-shell]')
+    && document.getElementById('pvp-screen')?.classList.contains('active')
+  ), null, { timeout: 15000 });
+  await page.locator('#pvp-tab-ranking').click({ timeout: 5000 });
+  await page.waitForFunction(() => (
+    window.PVPScene?.activeTab === 'ranking'
+    && document.querySelectorAll('#ranking-list .jade-slip-row').length >= 2
+  ), null, { timeout: 10000 });
 
   const pvpMode = await page.evaluate(() => JSON.parse(window.render_game_to_text()).mode);
   add('pvp screen is reachable', pvpMode === 'pvp-screen', `mode=${pvpMode}`);
 
   const rankingRows = await page.evaluate(() => document.querySelectorAll('#ranking-list .jade-slip-row').length);
-  add('ranking list renders entries in guest/offline mode', rankingRows > 0, `rows=${rankingRows}`);
+  add('ranking list renders switchable entries in guest/offline mode', rankingRows >= 2, `rows=${rankingRows}`);
 
   const rankingCopyProbe = await page.evaluate(() => {
     const payload = JSON.parse(window.render_game_to_text());

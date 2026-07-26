@@ -259,12 +259,45 @@ function expectReason(response, status, reason) {
   assert.strictEqual(response.payload?.reason, reason, JSON.stringify(response.payload));
 }
 
+function getRouteDifficulty(choice) {
+  const value = Number(choice?.routeContract?.difficultyRating);
+  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+}
+
+function sortRouteChoices(choices) {
+  return choices.slice().sort((left, right) =>
+    getRouteDifficulty(left) - getRouteDifficulty(right)
+    || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''))
+  );
+}
+
+function pickLowestRiskRouteChoice(projection, label = 'authoritative route') {
+  const choices = Array.isArray(projection?.route?.choices) ? projection.route.choices : [];
+  assert(choices.length > 0, `${label} must expose at least one selectable route`);
+  const choice = sortRouteChoices(choices)[0];
+  assert(choice?.nodeId, `${label} low-risk route must expose nodeId`);
+  assert.strictEqual(
+    getRouteDifficulty(choice),
+    Math.min(...choices.map(getRouteDifficulty)),
+    `${label} driver must select the lowest difficulty route contract`
+  );
+  return choice;
+}
+
+function pickAlternateRouteChoice(projection, selectedNodeId, label = 'authoritative route') {
+  const choice = sortRouteChoices(Array.isArray(projection?.route?.choices) ? projection.route.choices : [])
+    .find(entry => String(entry?.nodeId || '') !== String(selectedNodeId || ''));
+  assert(choice?.nodeId, `${label} must expose an alternate route`);
+  return choice;
+}
+
 function chooseCommandFromProjection(projection) {
   if (!projection || typeof projection !== 'object') {
     throw new Error('projection is required to choose a command');
   }
   if (projection.phase === 'route') {
-    return ['select_node', { nodeId: projection.route.choices[0].nodeId }];
+    const route = pickLowestRiskRouteChoice(projection);
+    return ['select_node', { nodeId: route.nodeId }];
   }
   if (projection.phase === 'reward') {
     const hpPercent = projection.player.maxHp > 0
@@ -619,12 +652,13 @@ async function main() {
          SELECT RAISE(ABORT, 'authoritative-run-fault');
        END`
     );
+    const faultRoute = pickLowestRiskRouteChoice(faultRun.projection, 'fault expedition route');
     const faultedAction = await submitAction(
       secondary.token,
       faultRun.runId,
       0,
       'select_node',
-      { nodeId: faultRun.projection.route.choices[0].nodeId },
+      { nodeId: faultRoute.nodeId },
       faultActionId
     );
     assert.strictEqual(faultedAction.status, 500, 'fault injection should abort the action transaction');
@@ -649,7 +683,7 @@ async function main() {
       faultRun.runId,
       0,
       'select_node',
-      { nodeId: faultRun.projection.route.choices[0].nodeId },
+      { nodeId: faultRoute.nodeId },
       faultActionId
     );
     assert.strictEqual(faultRetry.status, 200, JSON.stringify(faultRetry.payload));
@@ -843,7 +877,7 @@ async function main() {
         expectedVersion: 0,
         command: 'select_node',
         payload: {
-          nodeId: pveRun.projection.route.choices[0].nodeId
+          nodeId: pickLowestRiskRouteChoice(pveRun.projection, 'pve mismatch route').nodeId
         }
       }
     });
@@ -857,15 +891,21 @@ async function main() {
         expectedVersion: 0,
         command: 'select_node',
         payload: {
-          nodeId: pveRun.projection.route.choices[0].nodeId,
+          nodeId: pickLowestRiskRouteChoice(pveRun.projection, 'pve strict payload route').nodeId,
           score: 999
         }
       }
     });
     expectReason(strictActionPayload, 400, 'invalid_action_payload');
 
-    const challengeSelectNodeId = challengeRun.projection.route.choices[0].nodeId;
-    const challengeAltNodeId = challengeRun.projection.route.choices[1].nodeId;
+    const challengeRoute = pickLowestRiskRouteChoice(challengeRun.projection, 'challenge replay route');
+    const challengeSelectNodeId = challengeRoute.nodeId;
+    const challengeAltRoute = pickAlternateRouteChoice(challengeRun.projection, challengeSelectNodeId, 'challenge replay route');
+    const challengeAltNodeId = challengeAltRoute.nodeId;
+    assert(
+      getRouteDifficulty(challengeRoute) <= getRouteDifficulty(challengeAltRoute),
+      `challenge replay route must prefer lower difficulty: ${JSON.stringify({ selected: challengeRoute.routeContract, alternate: challengeAltRoute.routeContract })}`
+    );
     const duplicatedActionId = nextId('action');
     const firstChallengeAction = await submitAction(
       primary.token,
@@ -876,6 +916,11 @@ async function main() {
       duplicatedActionId
     );
     assert.strictEqual(firstChallengeAction.status, 200, JSON.stringify(firstChallengeAction.payload));
+    assert.strictEqual(
+      firstChallengeAction.payload?.run?.projection?.battle?.routeContract?.contractId,
+      challengeRoute.routeContract?.contractId,
+      'challenge battle route contract should match the selected route'
+    );
     challengeRun = firstChallengeAction.payload.run;
 
     const duplicatedChallengeAction = await submitAction(
@@ -905,7 +950,7 @@ async function main() {
       expeditionRun.runId,
       0,
       'select_node',
-      { nodeId: expeditionRun.projection.route.choices[0].nodeId },
+      { nodeId: pickLowestRiskRouteChoice(expeditionRun.projection, 'expedition replay route').nodeId },
       duplicatedActionId
     );
     expectReason(crossRunReplayAction, 409, 'action_replay_conflict');
@@ -920,8 +965,10 @@ async function main() {
     );
     expectReason(staleActionVersion, 409, 'stale_run_version');
 
-    const expeditionNodeA = expeditionRun.projection.route.choices[0].nodeId;
-    const expeditionNodeB = expeditionRun.projection.route.choices[1].nodeId;
+    const expeditionRouteA = pickLowestRiskRouteChoice(expeditionRun.projection, 'expedition concurrent route');
+    const expeditionRouteB = pickAlternateRouteChoice(expeditionRun.projection, expeditionRouteA.nodeId, 'expedition concurrent route');
+    const expeditionNodeA = expeditionRouteA.nodeId;
+    const expeditionNodeB = expeditionRouteB.nodeId;
     const [concurrentActionA, concurrentActionB] = await Promise.all([
       submitAction(primary.token, expeditionRun.runId, 0, 'select_node', { nodeId: expeditionNodeA }, nextId('action')),
       submitAction(primary.token, expeditionRun.runId, 0, 'select_node', { nodeId: expeditionNodeB }, nextId('action'))
@@ -1226,7 +1273,7 @@ async function main() {
 
     const expiryStart = await startRun(secondary.token, 'pve', 'secondary-pve-0001');
     let expiryRun = expiryStart.payload.run;
-    const expiryNodeId = expiryRun.projection.route.choices[0].nodeId;
+    const expiryNodeId = pickLowestRiskRouteChoice(expiryRun.projection, 'expiry route').nodeId;
     const expiryActionId = nextId('action');
     const expiryFirstAction = await submitAction(
       secondary.token,
@@ -1267,7 +1314,7 @@ async function main() {
       expiryRun.runId,
       expiryRun.stateVersion,
       'select_node',
-      { nodeId: expiryStart.payload.run.projection.route.choices[0].nodeId },
+      { nodeId: expiryNodeId },
       nextId('action')
     );
     expectReason(expiredAction, 410, 'authoritative_run_expired');

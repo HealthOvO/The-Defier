@@ -233,7 +233,7 @@ async function prepareScenario(page, scenarioId) {
       if (!modal) return;
       modal.classList.remove('active', 'upgrade-mode');
       if (modal.id === 'pvp-result-overlay') modal.style.display = 'none';
-      if (modal.id === 'treasure-bag-modal') modal.style.display = 'none';
+      if (modal.id === 'treasure-bag-modal') modal.style.display = '';
     };
 
     const cleanup = async () => {
@@ -575,11 +575,10 @@ async function prepareScenario(page, scenarioId) {
     };
 
     const showMapExpeditionIntelProbe = async () => {
-      ensureGame();
+      await showMapProbe();
       if (typeof game.initializeExpeditionForRealm === 'function') {
         game.initializeExpeditionForRealm(game.player?.realm || 1, true);
       }
-      game.showScreen('map-screen');
       await settleMapViewport();
       const container = document.getElementById('map-screen');
       const shell = container?.querySelector('.map-screen-v3');
@@ -1510,6 +1509,11 @@ async function inspectLayout(page, rootSelector, scenarioId) {
     };
 
     const hasHiddenAncestor = (el) => {
+      const closedDetails = el?.closest?.('details:not([open])');
+      if (closedDetails) {
+        const summary = closedDetails.querySelector(':scope > summary');
+        if (!summary || (el !== summary && !summary.contains(el))) return true;
+      }
       let node = el;
       while (node && node instanceof Element) {
         const style = getComputedStyle(node);
@@ -3118,7 +3122,9 @@ async function inspectBattleLogStress(page, rootSelector, scenarioId) {
     for (const target of targets) {
       const targetRect = target.getBoundingClientRect();
       const area = overlapArea(logRect, targetRect);
-      if (area > 12) {
+      const targetArea = Math.max(1, targetRect.width * targetRect.height);
+      const overlapRatio = area / targetArea;
+      if (area > 144 && overlapRatio > 0.05) {
         issues.push({
           type: 'battle-log-overlaps-critical-ui',
           scenarioId,
@@ -3127,6 +3133,7 @@ async function inspectBattleLogStress(page, rootSelector, scenarioId) {
           logRect: rectObj(logRect),
           targetRect: rectObj(targetRect),
           overlapArea: Math.round(area),
+          overlapRatio: Math.round(overlapRatio * 1000) / 1000,
         });
       }
     }

@@ -238,6 +238,12 @@ async function loginUser({ username, password, deviceId = 'device-0001', deviceN
   });
 }
 
+function assertRegistrationUnavailable(response, label) {
+  assert.strictEqual(response.status, 400, `${label}: ${JSON.stringify(response.payload)}`);
+  assert.strictEqual(response.payload?.reason, 'registration_unavailable', `${label} should keep the anti-enumeration reason`);
+  assert.strictEqual(response.payload?.message, '注册未完成', `${label} should keep the generic registration message`);
+}
+
 async function seedLegacyUsersWithCollision() {
   removeDbFiles();
   const firstHash = await bcrypt.hash('pwd123', 10);
@@ -328,13 +334,35 @@ async function runMigrationCollisionChecks() {
 async function runSessionLifecycleChecks() {
   removeDbFiles();
   await withServer(async () => {
-    const weakRegister = await request('/api/auth/register', {
-      method: 'POST',
-      body: { username: 'Bad名', password: 'pwd123', deviceId: 'weak-device-1', deviceName: 'Weak Device' },
-    });
-    assert.strictEqual(weakRegister.status, 400, JSON.stringify(weakRegister.payload));
-    assert.strictEqual(weakRegister.payload?.reason, 'registration_unavailable');
-    assert.strictEqual(weakRegister.payload?.message, '注册未完成');
+    const rejectedRegistrationInputs = [
+      {
+        label: 'empty username',
+        body: { username: '', password: 'Abc12345!', deviceId: 'weak-device-empty', deviceName: 'Weak Empty Username' },
+      },
+      {
+        label: 'username too short',
+        body: { username: 'ab', password: 'Abc12345!', deviceId: 'weak-device-short-name', deviceName: 'Weak Short Username' },
+      },
+      {
+        label: 'username has unsupported characters',
+        body: { username: 'bad name!', password: 'Abc12345!', deviceId: 'weak-device-bad-name', deviceName: 'Weak Bad Username' },
+      },
+      {
+        label: 'password shorter than eight bytes',
+        body: { username: 'Bad名', password: 'pwd123', deviceId: 'weak-device-short-password', deviceName: 'Weak Short Password' },
+      },
+      {
+        label: 'password contains only one character category',
+        body: { username: 'WeakSingleCat', password: 'aaaaaaaa', deviceId: 'weak-device-single-category', deviceName: 'Weak Single Category' },
+      },
+    ];
+    for (const testCase of rejectedRegistrationInputs) {
+      const response = await request('/api/auth/register', {
+        method: 'POST',
+        body: testCase.body,
+      });
+      assertRegistrationUnavailable(response, testCase.label);
+    }
 
     const registered = await registerUser({
       username: '  AbC新  ',
@@ -356,9 +384,7 @@ async function runSessionLifecycleChecks() {
       method: 'POST',
       body: { username: 'abc新', password: 'Abc12345!', deviceId: 'device-a2', deviceName: 'Duplicate Browser' },
     });
-    assert.strictEqual(duplicateRegister.status, 400, JSON.stringify(duplicateRegister.payload));
-    assert.strictEqual(duplicateRegister.payload?.reason, 'registration_unavailable');
-    assert.strictEqual(duplicateRegister.payload?.message, '注册未完成');
+    assertRegistrationUnavailable(duplicateRegister, 'duplicate username');
 
     const overview1 = await request('/api/auth/security', { token: token1 });
     assert.strictEqual(overview1.status, 200, JSON.stringify(overview1.payload));

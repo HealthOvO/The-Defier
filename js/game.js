@@ -44,6 +44,7 @@ import { CampfireView } from "./views/CampfireView.js";
 import { attachRegisteredHubControllers } from "./runtime/hub-registry.js";
 import { cloneEventTemplate } from "./data/events.js";
 import { safePlayerMessage } from "./ui/player-message.js";
+import { validateRegistrationCredentials } from "./services/account-credential-policy.js";
 
 const PENDING_CHALLENGE_SLOT_RELOAD_KEY = 'theDefierPendingChallengeSlotReloadV1';
 const PENDING_CHALLENGE_SLOT_RELOAD_TTL_MS = 5 * 60 * 1000;
@@ -2971,10 +2972,10 @@ export class Game {
   resetModalPresentation(modal) {
     return Game.prototype.ensureEventManager.call(this).resetModalPresentation(modal);
   }
-  activateModal(modal, preferredSelector = '.event-choice:not(.disabled)') {
+  activateModal(modal, preferredSelector = '.event-choice:not(.disabled)', options = {}) {
     if (!modal) return false;
     this.resetModalPresentation(modal);
-    return this.openModalWithFocus(modal, preferredSelector);
+    return this.openModalWithFocus(modal, preferredSelector, options);
   }
   finishStrategicNode(node, title, message, icon = '✨') {
     const eventModal = document.getElementById('event-modal');
@@ -4466,7 +4467,22 @@ export class Game {
           e.preventDefault();
           activeConfirm.__systemCancelHandler();
         } else {
-          this.closeModal();
+          const activeModals = Array.from(document.querySelectorAll('.modal.active'));
+          const purificationModal = document.getElementById('purification-modal');
+          if (
+            purificationModal?.classList.contains('active')
+            && !activeModals.includes(purificationModal)
+          ) {
+            activeModals.push(purificationModal);
+          }
+          const focusModal = activeModals.find(modal => modal.contains(document.activeElement));
+          const topModal = focusModal || activeModals[activeModals.length - 1] || null;
+          if (topModal?.__modalDismissible === false) {
+            e.preventDefault();
+            e.stopPropagation();
+          } else {
+            this.closeModal();
+          }
         }
         if (typeof Utils !== 'undefined' && Utils.toggleBattleLogPanel) {
           Utils.toggleBattleLogPanel(false);
@@ -7743,7 +7759,7 @@ export class Game {
     if (restoreFocus) this.restoreModalInvoker(modal);
     return true;
   }
-  openModalWithFocus(modal, preferredSelector = '') {
+  openModalWithFocus(modal, preferredSelector = '', options = {}) {
     if (!modal) return false;
     const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
     if (!modal.classList.contains('active') && activeElement && !modal.contains(activeElement)) {
@@ -7751,6 +7767,7 @@ export class Game {
     }
     modal.setAttribute('role', modal.getAttribute('role') || 'dialog');
     modal.setAttribute('aria-modal', 'true');
+    modal.__modalDismissible = options?.dismissible !== false;
     if (modal.__focusKeydownHandler) {
       modal.removeEventListener('keydown', modal.__focusKeydownHandler);
     }
@@ -7759,7 +7776,12 @@ export class Game {
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        this.closeModalElement(modal);
+        if (modal.__modalDismissible === false) return;
+        if (typeof modal.__modalCancelHandler === 'function') {
+          modal.__modalCancelHandler();
+        } else {
+          this.closeModalElement(modal);
+        }
         return;
       }
       if (event.key !== 'Tab') return;
@@ -7799,12 +7821,13 @@ export class Game {
     modal.classList.add('active');
     const focusFirstControl = () => {
       if (!modal.classList.contains('active')) return;
+      const currentFocus = typeof document !== 'undefined' ? document.activeElement : null;
+      if (currentFocus && currentFocus !== modal && modal.contains(currentFocus)) return;
       const preferred = preferredSelector ? modal.querySelector(preferredSelector) : null;
       const target = preferred && !preferred.disabled ? preferred : this.getModalFocusTargets(modal)[0];
       if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
     };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusFirstControl);
-    else queueMicrotask(focusFirstControl);
+    focusFirstControl();
     return true;
   }
   closeRewardModal(options = {}) {
@@ -7821,6 +7844,14 @@ export class Game {
 
   // 关闭模态框
   closeModal(options = {}) {
+    const purification = document.getElementById('purification-modal');
+    if (
+      purification?.classList.contains('active')
+      && purification.__modalDismissible === false
+      && options.forcePurification !== true
+    ) {
+      return false;
+    }
     const activeConfirm = document.getElementById('generic-confirm-modal');
     if (
       options.invokeConfirmCancel !== false
@@ -7835,6 +7866,12 @@ export class Game {
       || [...activeModals].reverse().find(modal => modal.__returnFocus)
       || activeModals[activeModals.length - 1]
       || null;
+    activeModals.forEach(modal => {
+      if (modal === activeConfirm) return;
+      if (typeof modal.__modalCancelHandler === 'function') {
+        modal.__modalCancelHandler();
+      }
+    });
     this.closeRewardModal({
       invokeCallback: invokeRewardCallback
     });
@@ -7845,9 +7882,9 @@ export class Game {
     });
 
     // Specific Modals (lacking generic class)
-    const purification = document.getElementById('purification-modal');
     if (purification) purification.classList.remove('active');
     if (focusOwner) this.restoreModalInvoker(focusOwner);
+    return true;
   }
 
   // ========== 商店功能 ==========
@@ -8804,6 +8841,16 @@ export class Game {
   renderShop() {
     return this.shopView.renderShop();
   }
+  focusShopServiceItem(serviceItem) {
+    const serviceId = String(serviceItem?.id || '');
+    if (!serviceId) return;
+    queueMicrotask(() => {
+      const target = document.getElementById(`service-${serviceId}`);
+      if (target && typeof target.focus === 'function') {
+        target.focus({ preventScroll: true });
+      }
+    });
+  }
 
   // 统一购买逻辑
   buyItem(type, index) {
@@ -8887,6 +8934,7 @@ export class Game {
       serviceItem.sold = true;
       this.updateShopCurrencyDisplays();
       this.renderShop();
+      this.focusShopServiceItem(serviceItem);
       this.saveGame();
       return;
     }
@@ -8909,7 +8957,12 @@ export class Game {
         serviceItem.sold = true;
         this.closeModal();
         Utils.showBattleLog(`轮回祷告：获得赐福【${applied.name}】`);
-        this.showRewardModal('轮回祷告成功', `你获得了赐福：${applied.name}\n${applied.desc}`, '🕯️');
+        this.showRewardModal(
+          '轮回祷告成功',
+          `你获得了赐福：${applied.name}\n${applied.desc}`,
+          '🕯️',
+          () => this.focusShopServiceItem(serviceItem)
+        );
         const goldEl = document.getElementById('shop-gold-display');
         if (goldEl) goldEl.textContent = this.player.gold;
         this.renderShop();
@@ -8922,10 +8975,10 @@ export class Game {
     cancelBtn.innerHTML = `
             <div>🚶 取消祷告</div>
             <div class="choice-effect">保留灵石，返回商店</div>
-        `;
+    `;
     cancelBtn.onclick = () => this.closeModal();
     choicesEl.appendChild(cancelBtn);
-    modal.classList.add('active');
+    this.activateModal(modal, '.event-choice:not(.disabled)');
   }
   showShopCardDraft(serviceItem) {
     if (!serviceItem) return;
@@ -8974,6 +9027,7 @@ export class Game {
         Utils.showBattleLog(`补给采购完成：获得【${card.name}】`);
         this.updateShopCurrencyDisplays();
         this.renderShop();
+        this.focusShopServiceItem(serviceItem);
         this.saveGame();
       };
       choicesEl.appendChild(btn);
@@ -8983,10 +9037,10 @@ export class Game {
     leaveBtn.innerHTML = `
             <div>🚶 取消采购</div>
             <div class="choice-effect">保留灵石，返回商店</div>
-        `;
+    `;
     leaveBtn.onclick = () => this.closeModal();
     choicesEl.appendChild(leaveBtn);
-    modal.classList.add('active');
+    this.activateModal(modal, '.event-choice:not(.disabled)');
   }
   showShopForbiddenDraft(serviceItem) {
     if (!serviceItem) return;
@@ -9040,7 +9094,7 @@ export class Game {
         this.closeModal();
         Utils.showBattleLog(`逆命血契：获得【${card.name}】，最大生命降至 ${this.player.maxHp}`);
         this.showRewardModal('逆命血契完成', `获得卡牌：${card.name}
-最大生命降至 ${this.player.maxHp}。`, '🩸');
+最大生命降至 ${this.player.maxHp}。`, '🩸', () => this.focusShopServiceItem(serviceItem));
         this.updateShopCurrencyDisplays();
         this.renderShop();
         this.saveGame();
@@ -9052,10 +9106,10 @@ export class Game {
     leaveBtn.innerHTML = `
             <div>🚶 暂缓血契</div>
             <div class="choice-effect">保留业果，返回商店</div>
-        `;
+    `;
     leaveBtn.onclick = () => this.closeModal();
     choicesEl.appendChild(leaveBtn);
-    modal.classList.add('active');
+    this.activateModal(modal, '.event-choice:not(.disabled)');
   }
 
   // 显示移除卡牌界面 (Refactored: Ink & Gold Purification UI)
@@ -9071,24 +9125,29 @@ export class Game {
     const grid = document.getElementById('purification-grid');
     const costDisplay = document.getElementById('purification-cost-display');
     const confirmBtn = document.getElementById('purification-confirm-btn');
-    if (!modal || !grid) {
+    const cancelBtn = modal?.querySelector('.purification-btn:not(.confirm)') || null;
+    if (!modal || !grid || !costDisplay || !confirmBtn) {
       console.error('Purification UI elements missing!');
       return;
     }
 
     // Reset State
     grid.innerHTML = '';
-    modal.classList.add('active');
     costDisplay.textContent = `消耗: ${this.formatShopPrice(serviceItem)}`;
     confirmBtn.disabled = true;
     confirmBtn.onclick = null; // Clear previous listeners
+    if (cancelBtn) cancelBtn.disabled = false;
 
     let selectedIndex = -1;
+    let isSubmitting = false;
 
     // Render Cards
     this.player.deck.forEach((card, index) => {
       const wrapper = document.createElement('div');
       wrapper.className = 'purification-card-wrapper';
+      wrapper.setAttribute('role', 'button');
+      wrapper.setAttribute('tabindex', '0');
+      wrapper.setAttribute('aria-label', `选择移除：${card.name || '未命名卡牌'}`);
 
       // Create standard card element
       const cardEl = Utils.createCardElement(card, index);
@@ -9102,7 +9161,8 @@ export class Game {
       wrapper.appendChild(overlay);
 
       // Selection Logic
-      wrapper.addEventListener('click', () => {
+      const selectCard = () => {
+        if (isSubmitting) return;
         // Deselect others
         document.querySelectorAll('.purification-card-wrapper').forEach(el => el.classList.remove('selected'));
         if (selectedIndex === index) {
@@ -9122,15 +9182,27 @@ export class Game {
             audioManager.playSFX('click');
           }
         }
+      };
+      wrapper.addEventListener('click', selectCard);
+      wrapper.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        selectCard();
       });
       grid.appendChild(wrapper);
     });
 
     // Confirm Action
     confirmBtn.onclick = () => {
-      if (selectedIndex === -1) return;
-      const cardName = this.player.deck[selectedIndex].name;
-      const targetWrapper = grid.children[selectedIndex];
+      if (selectedIndex === -1 || isSubmitting) return;
+      isSubmitting = true;
+      const selectedCardIndex = selectedIndex;
+      const cardName = this.player.deck[selectedCardIndex].name;
+      const targetWrapper = grid.children[selectedCardIndex];
+      confirmBtn.disabled = true;
+      if (cancelBtn) cancelBtn.disabled = true;
+      modal.__modalDismissible = false;
+      Array.from(grid.children).forEach(wrapper => wrapper.setAttribute('aria-disabled', 'true'));
 
       // Visual Burn Effect
       const burn = document.createElement('div');
@@ -9145,15 +9217,23 @@ export class Game {
       // Delay actual removal for animation
       setTimeout(() => {
         // Remove from deck
-        if (!this.spendShopPrice(serviceItem)) return;
-        this.player.deck.splice(selectedIndex, 1);
+        if (!this.spendShopPrice(serviceItem)) {
+          isSubmitting = false;
+          modal.__modalDismissible = true;
+          confirmBtn.disabled = selectedIndex === -1;
+          if (cancelBtn) cancelBtn.disabled = false;
+          Array.from(grid.children).forEach(wrapper => wrapper.removeAttribute('aria-disabled'));
+          if (typeof burn.remove === 'function') burn.remove();
+          return;
+        }
+        this.player.deck.splice(selectedCardIndex, 1);
 
         // Update Logic
         this.player.removeCount = (this.player.removeCount || 0) + 1;
         serviceItem.sold = true;
 
         // Close UI
-        modal.classList.remove('active');
+        this.closeModalElement(modal);
 
         // Feedback
         Utils.showBattleLog(`【${cardName}】已化为灰烬...`);
@@ -9161,8 +9241,11 @@ export class Game {
         // Refresh shop UI to show sold status
         this.updateShopCurrencyDisplays();
         this.renderShop();
+        this.focusShopServiceItem(serviceItem);
+        this.saveGame();
       }, 800);
     };
+    this.openModalWithFocus(modal, '.purification-card-wrapper');
   }
 
   // 剩下的 buyRingExp 等旧方法可以删除，因为已经集成到 applyServiceEffect 中了
@@ -9265,11 +9348,16 @@ export class Game {
     if (this.isAuthBusy) return;
     const username = usernameInput.value.trim();
     const password = passwordInput.value;
+    usernameInput.removeAttribute('aria-invalid');
+    passwordInput.removeAttribute('aria-invalid');
+    delete messageEl.dataset.validationField;
     if (!username || !password) {
       messageEl.innerText = '请输入账号和密码';
+      messageEl.style.color = '#ff8a80';
       return;
     }
     messageEl.innerText = '登录中...';
+    messageEl.style.color = '#d8c98b';
     this.isAuthBusy = true;
     try {
       const result = await AuthService.login(username, password);
@@ -9581,16 +9669,28 @@ export class Game {
     }
   }
   async handleRegister() {
-    const username = document.getElementById('auth-username').value.trim();
-    const password = document.getElementById('auth-password').value;
+    const usernameInput = document.getElementById('auth-username');
+    const passwordInput = document.getElementById('auth-password');
     const msg = document.getElementById('auth-message');
-    if (!msg) return;
+    if (!usernameInput || !passwordInput || !msg) return;
     if (this.isAuthBusy) return;
-    if (!username || !password) {
-      msg.innerText = '请输入账号和密码';
+    const username = usernameInput.value.trim();
+    const password = passwordInput.value;
+    const validation = validateRegistrationCredentials(username, password);
+    usernameInput.removeAttribute('aria-invalid');
+    passwordInput.removeAttribute('aria-invalid');
+    if (!validation.ok) {
+      const target = validation.field === 'username' ? usernameInput : passwordInput;
+      target.setAttribute('aria-invalid', 'true');
+      msg.dataset.validationField = validation.field;
+      msg.innerText = validation.message;
+      msg.style.color = '#ff8a80';
+      target.focus();
       return;
     }
+    delete msg.dataset.validationField;
     msg.innerText = '注册中...';
+    msg.style.color = '#d8c98b';
     this.isAuthBusy = true;
     try {
       const result = await AuthService.register(username, password);
@@ -9599,10 +9699,12 @@ export class Game {
         await this.onLoginSuccess(msg, '注册成功！已绑定旧存档');
       } else {
         msg.innerText = safePlayerMessage(result, '注册未完成，请检查道号和密语规则');
+        msg.style.color = '#ff8a80';
       }
     } catch (error) {
       console.error('handleRegister failed:', error);
       msg.innerText = '注册暂时不可用，请稍后再试';
+      msg.style.color = '#ff8a80';
     } finally {
       this.isAuthBusy = false;
     }

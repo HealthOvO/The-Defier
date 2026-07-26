@@ -81,6 +81,110 @@ function makePlayer() {
   };
 }
 
+function createModalDomHarness() {
+  class FakeElement {
+    constructor(tagName = 'div') {
+      this.tagName = String(tagName || 'div').toUpperCase();
+      this.id = '';
+      this.style = {};
+      this.children = [];
+      this.parentElement = null;
+      this.onclick = null;
+      this._classNames = new Set();
+      this._attributes = new Map();
+      this._listeners = new Map();
+      this._innerHTML = '';
+      this.classList = {
+        add: (...names) => names.forEach(name => this._classNames.add(name)),
+        remove: (...names) => names.forEach(name => this._classNames.delete(name)),
+        contains: name => this._classNames.has(name)
+      };
+    }
+    set className(value) {
+      this._classNames = new Set(String(value || '').split(/\s+/).filter(Boolean));
+    }
+    get className() {
+      return Array.from(this._classNames).join(' ');
+    }
+    set innerHTML(value) {
+      this._innerHTML = String(value || '');
+      for (const match of this._innerHTML.matchAll(/\bid="([^"]+)"/g)) {
+        if (this.findById(match[1])) continue;
+        const tagName = match[1].endsWith('-cancel') ? 'button' : 'div';
+        const child = new FakeElement(tagName);
+        child.id = match[1];
+        this.appendChild(child);
+      }
+    }
+    get innerHTML() {
+      return this._innerHTML;
+    }
+    appendChild(child) {
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+    removeChild(child) {
+      const index = this.children.indexOf(child);
+      if (index >= 0) this.children.splice(index, 1);
+      child.parentElement = null;
+      return child;
+    }
+    findById(id) {
+      if (this.id === id) return this;
+      for (const child of this.children) {
+        const match = child.findById(id);
+        if (match) return match;
+      }
+      return null;
+    }
+    querySelector(selector) {
+      const match = String(selector || '').match(/^#([a-z0-9_-]+)$/i);
+      return match ? this.findById(match[1]) : null;
+    }
+    addEventListener(type, handler) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(handler);
+    }
+    dispatch(type, event) {
+      (this._listeners.get(type) || []).forEach(handler => handler(event));
+    }
+    setAttribute(name, value) {
+      this._attributes.set(name, String(value));
+    }
+    getAttribute(name) {
+      return this._attributes.get(name) || null;
+    }
+    contains(element) {
+      if (element === this) return true;
+      return this.children.some(child => child.contains(element));
+    }
+  }
+
+  const body = new FakeElement('body');
+  return {
+    document: {
+      body,
+      createElement: tagName => new FakeElement(tagName),
+      getElementById: id => body.findById(id),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    }
+  };
+}
+
+async function settleWithin(promise, label) {
+  let timer = null;
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} did not settle after cancellation`)), 100);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 (async function run() {
   const root = path.resolve(__dirname, '..');
   const mathObj = Object.create(Math);
@@ -679,6 +783,66 @@ function makePlayer() {
       'resonance path should reduce command cooldown'
     );
   }
+
+  const modalDom = createModalDomHarness();
+  ctx.document = modalDom.document;
+  const modalCloseCalls = [];
+  const modalGame = {
+    mode: 'pve',
+    player: makePlayer(),
+    openModalWithFocus(modal, preferredSelector) {
+      modal.classList.add('active');
+      modal.__preferredSelector = preferredSelector;
+      return true;
+    },
+    closeModalElement(modal) {
+      modalCloseCalls.push(modal.id);
+      modal.classList.remove('active');
+      return true;
+    }
+  };
+  const modalBattle = new Battle(modalGame);
+
+  const barterPromise = modalBattle.resolveHorizonBarterMode();
+  const barterModal = modalDom.document.getElementById('horizon-barter-modal');
+  assert(barterModal?.classList.contains('active'), 'horizon barter choice should open as an active modal');
+  assert(typeof barterModal.__modalCancelHandler === 'function', 'horizon barter should expose a shared cancellation hook');
+  assert(
+    barterModal.__preferredSelector === '#horizon-barter-choices .event-choice',
+    'horizon barter should focus its first choice through the shared modal helper'
+  );
+  const replacementBarterPromise = modalBattle.resolveHorizonBarterMode();
+  assert(await settleWithin(barterPromise, 'horizon barter promise') === null, 'horizon barter cancellation should resolve null');
+  const replacementBarterModal = modalDom.document.getElementById('horizon-barter-modal');
+  assert(replacementBarterModal !== barterModal, 'reopening horizon barter should replace the settled modal');
+  const cancelBarter = replacementBarterModal.__modalCancelHandler;
+  cancelBarter();
+  cancelBarter();
+  assert(
+    await settleWithin(replacementBarterPromise, 'replacement horizon barter promise') === null,
+    'replacement horizon barter cancellation should resolve null'
+  );
+  assert(!modalDom.document.getElementById('horizon-barter-modal'), 'horizon barter cancellation should remove its modal');
+  assert(
+    modalCloseCalls.filter(id => id === 'horizon-barter-modal').length === 2,
+    'each horizon barter modal should settle exactly once'
+  );
+
+  const matrixPromise = modalBattle.resolveResonanceMatrixMode(null, {
+    needDefend: false,
+    needBreak: false,
+    needCleanse: false
+  });
+  const matrixModal = modalDom.document.getElementById('resonance-matrix-modal');
+  assert(matrixModal?.classList.contains('active'), 'resonance matrix choice should open as an active modal');
+  assert(typeof matrixModal.__modalCancelHandler === 'function', 'resonance matrix should expose a shared cancellation hook');
+  matrixModal.dispatch('click', { target: matrixModal });
+  assert(await settleWithin(matrixPromise, 'resonance matrix promise') === null, 'backdrop cancellation should resolve matrix mode as null');
+  assert(!modalDom.document.getElementById('resonance-matrix-modal'), 'matrix cancellation should remove its modal');
+  assert(
+    modalCloseCalls.filter(id => id === 'resonance-matrix-modal').length === 1,
+    'resonance matrix cancellation should settle exactly once'
+  );
 
   console.log('Battle command synergy checks passed.');
 })().catch((err) => {

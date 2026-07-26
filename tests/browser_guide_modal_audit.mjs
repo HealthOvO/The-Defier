@@ -83,9 +83,20 @@ async function safeScreenshot(page, outPath) {
   });
 
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1200);
-  await page.click('button[data-boot-action="open-guide"]', { force: true });
-  await page.waitForTimeout(700);
+  await page.waitForFunction(
+    () => document.documentElement.getAttribute('data-runtime-ready') === 'true',
+    null,
+    { timeout: 30000 },
+  );
+  await page.click('button[data-boot-action="open-guide"]');
+  await page.waitForFunction(
+    () => {
+      const modal = document.getElementById('settings-modal');
+      return modal?.classList.contains('active') && modal.contains(document.activeElement);
+    },
+    null,
+    { timeout: 5000 },
+  );
 
   const desktopProbe = await page.evaluate(() => {
     const modal = document.getElementById('settings-modal');
@@ -135,6 +146,20 @@ async function safeScreenshot(page, outPath) {
     'guide modal moves keyboard focus into the active dialog',
     focusEntryProbe.modalActive && focusEntryProbe.focusInside,
     JSON.stringify(focusEntryProbe),
+  );
+  await page.keyboard.press('Shift+Tab');
+  const focusTrapProbe = await page.evaluate(() => {
+    const modal = document.getElementById('settings-modal');
+    return {
+      modalActive: !!modal?.classList.contains('active'),
+      focusInside: !!modal?.contains(document.activeElement),
+      activeText: document.activeElement?.textContent?.trim() || '',
+    };
+  });
+  add(
+    'guide modal keeps reverse keyboard navigation inside the active dialog',
+    focusTrapProbe.modalActive && focusTrapProbe.focusInside,
+    JSON.stringify(focusTrapProbe),
   );
   await safeScreenshot(page, path.join(outDir, 'guide-desktop.png'));
 
@@ -200,8 +225,15 @@ async function safeScreenshot(page, outPath) {
     !focusReturnProbe.modalActive && focusReturnProbe.activeBootAction === 'open-guide',
     JSON.stringify(focusReturnProbe),
   );
-  await page.click('button[data-boot-action="open-guide"]', { force: true });
-  await page.waitForTimeout(250);
+  await page.click('button[data-boot-action="open-guide"]');
+  await page.waitForFunction(
+    () => {
+      const modal = document.getElementById('settings-modal');
+      return modal?.classList.contains('active') && modal.contains(document.activeElement);
+    },
+    null,
+    { timeout: 5000 },
+  );
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(250);

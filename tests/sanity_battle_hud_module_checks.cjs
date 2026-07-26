@@ -152,6 +152,15 @@ function assert(condition, message) {
   assert(/霜螭/.test(panelMarkup), 'panel markup should include spirit name');
   assert(/灵契护道/.test(panelMarkup), 'panel markup should include spirit panel title');
   assert(/释放 寒潮护道/.test(panelMarkup), 'panel markup should include ready spirit activation button');
+  assert(/battle-advisor-spirit-quick/.test(panelMarkup), 'ready spirit activation should be promoted above secondary tactical details');
+  assert(
+    panelMarkup.indexOf('battle-advisor-spirit-quick') < panelMarkup.indexOf('<details class="battle-advisor-details"'),
+    'ready spirit activation should remain reachable before the secondary tactical disclosure',
+  );
+  assert(
+    (panelMarkup.match(/data-action="activate-spirit-companion"/g) || []).length === 1,
+    'ready spirit activation should expose exactly one actionable control',
+  );
   assert(/battle-system-strip/.test(panelMarkup), 'panel markup should include persistent system strip');
   assert(/中层系统状态/.test(panelMarkup), 'panel markup should include detailed system state block');
   assert(/万象同判/.test(panelMarkup), 'panel markup should include chapter omen label');

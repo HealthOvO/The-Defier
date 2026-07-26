@@ -2170,9 +2170,13 @@ async function safeScreenshot(page, outPath) {
     const iconWidth = iconStyle ? Number.parseFloat(iconStyle.width || '0') : 0;
     const iconHeight = iconStyle ? Number.parseFloat(iconStyle.height || '0') : 0;
     const iconCentered = !!iconStyle && iconStyle.display.includes('flex') && iconStyle.alignItems === 'center' && iconStyle.justifyContent === 'center';
+    const focusedChoice = !!modal
+      && modal.contains(document.activeElement)
+      && document.activeElement?.matches?.('.event-choice:not(.disabled)');
     const result = {
       hasScout: true,
       modalActive: !!modal && modal.classList.contains('active'),
+      focusedChoice,
       choiceCount: choiceTexts.length,
       hasEnglishRarity,
       rarityBadgeCount,
@@ -2189,6 +2193,7 @@ async function safeScreenshot(page, outPath) {
     !!scoutPackLocalizationProbe &&
       scoutPackLocalizationProbe.hasScout &&
       scoutPackLocalizationProbe.modalActive &&
+      scoutPackLocalizationProbe.focusedChoice &&
       Number(scoutPackLocalizationProbe.choiceCount || 0) >= 3 &&
       Number(scoutPackLocalizationProbe.rarityBadgeCount || 0) >= 3 &&
       !scoutPackLocalizationProbe.hasEnglishRarity &&
@@ -2198,6 +2203,162 @@ async function safeScreenshot(page, outPath) {
       Number(scoutPackLocalizationProbe.iconHeight || 0) === Number(scoutPackLocalizationProbe.iconWidth || 0) &&
       !!scoutPackLocalizationProbe.iconCentered,
     JSON.stringify(scoutPackLocalizationProbe || null)
+  );
+
+  const shopPurificationKeyboardProbe = await page.evaluate(() => {
+    if (!window.game || typeof game.showRemoveCard !== 'function' || !Array.isArray(game.player?.deck) || game.player.deck.length === 0) {
+      return null;
+    }
+    const serviceItem = {
+      id: 'browser-audit-purification',
+      name: '审计净化',
+      price: 0,
+      currency: 'gold',
+      sold: false
+    };
+    game.showRemoveCard(serviceItem);
+    const modal = document.getElementById('purification-modal');
+    const firstCard = modal?.querySelector('.purification-card-wrapper') || null;
+    const confirm = document.getElementById('purification-confirm-btn');
+    firstCard?.focus();
+    firstCard?.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true
+    }));
+    const result = {
+      modalActive: !!modal?.classList.contains('active'),
+      focusInside: !!modal && modal.contains(document.activeElement),
+      firstCardRole: firstCard?.getAttribute('role') || '',
+      firstCardTabIndex: firstCard?.getAttribute('tabindex') || '',
+      selectedByKeyboard: !!firstCard?.classList.contains('selected'),
+      confirmEnabled: !!confirm && !confirm.disabled
+    };
+    if (typeof game.closeModal === 'function') game.closeModal();
+    return result;
+  });
+  add(
+    'shop purification supports keyboard selection and shared modal focus',
+    !!shopPurificationKeyboardProbe &&
+      shopPurificationKeyboardProbe.modalActive &&
+      shopPurificationKeyboardProbe.focusInside &&
+      shopPurificationKeyboardProbe.firstCardRole === 'button' &&
+      shopPurificationKeyboardProbe.firstCardTabIndex === '0' &&
+      shopPurificationKeyboardProbe.selectedByKeyboard &&
+      shopPurificationKeyboardProbe.confirmEnabled,
+    JSON.stringify(shopPurificationKeyboardProbe || null)
+  );
+
+  const shopPurificationCommitLockSetup = await page.evaluate(() => {
+    if (!window.game || typeof game.showRemoveCard !== 'function' || !Array.isArray(game.player?.deck) || game.player.deck.length === 0) {
+      return { installed: false, ready: false };
+    }
+    const serviceItem = {
+      id: 'browser-audit-purification-lock',
+      name: '审计净化锁',
+      price: 0,
+      currency: 'gold',
+      sold: false
+    };
+    const deckSnapshot = game.player.deck.slice();
+    const removeCount = game.player.removeCount;
+    const originalSpend = game.spendShopPrice;
+    const originalRender = game.renderShop;
+    const originalSave = game.saveGame;
+    const originalFocusService = game.focusShopServiceItem;
+    game.spendShopPrice = () => true;
+    game.renderShop = () => {};
+    game.saveGame = () => {};
+    game.focusShopServiceItem = () => {};
+    window.__browserAuditPurificationCommitLock = {
+      serviceItem,
+      deckSnapshot,
+      removeCount,
+      originalSpend,
+      originalRender,
+      originalSave,
+      originalFocusService
+    };
+    game.showRemoveCard(serviceItem);
+    const modal = document.getElementById('purification-modal');
+    return {
+      installed: true,
+      ready: !!modal?.classList.contains('active')
+        && !!modal.querySelector('.purification-card-wrapper')
+        && !!document.getElementById('purification-confirm-btn')
+    };
+  });
+  let shopPurificationCommitLockProbe = null;
+  try {
+    if (shopPurificationCommitLockSetup.ready) {
+      await page.locator('#purification-modal .purification-card-wrapper').first().click();
+      await page.locator('#purification-confirm-btn').click();
+      const lockedProbe = await page.evaluate(() => {
+        const modal = document.getElementById('purification-modal');
+        const confirm = document.getElementById('purification-confirm-btn');
+        const cancel = modal?.querySelector('.purification-btn:not(.confirm)') || null;
+        return {
+          lockedImmediately: !!modal?.classList.contains('active')
+            && modal.__modalDismissible === false
+            && !!confirm?.disabled
+            && !!cancel?.disabled,
+          activeElementTag: document.activeElement?.tagName || ''
+        };
+      });
+      await page.keyboard.press('Escape');
+      const dismissalProbe = await page.evaluate(() => {
+        const modal = document.getElementById('purification-modal');
+        const escapeBlocked = !!modal?.classList.contains('active');
+        const closeResult = game.closeModal();
+        return {
+          escapeBlocked,
+          programmaticCloseBlocked: closeResult === false && !!modal?.classList.contains('active')
+        };
+      });
+      await page.waitForTimeout(900);
+      const commitProbe = await page.evaluate(() => {
+        const audit = window.__browserAuditPurificationCommitLock;
+        const modal = document.getElementById('purification-modal');
+        return {
+          modalClosedAfterCommit: !modal?.classList.contains('active'),
+          removedExactlyOne: game.player.deck.length === audit.deckSnapshot.length - 1,
+          sold: audit.serviceItem.sold === true
+        };
+      });
+      shopPurificationCommitLockProbe = {
+        ...lockedProbe,
+        ...dismissalProbe,
+        ...commitProbe
+      };
+    }
+  } finally {
+    if (shopPurificationCommitLockSetup.installed) {
+      await page.evaluate(() => {
+        const audit = window.__browserAuditPurificationCommitLock;
+        if (!audit || !window.game) return;
+        game.player.deck = audit.deckSnapshot;
+        game.player.removeCount = audit.removeCount;
+        game.spendShopPrice = audit.originalSpend;
+        game.renderShop = audit.originalRender;
+        game.saveGame = audit.originalSave;
+        game.focusShopServiceItem = audit.originalFocusService;
+        const modal = document.getElementById('purification-modal');
+        if (modal) modal.__modalDismissible = true;
+        if (typeof game.closeModalElement === 'function') game.closeModalElement(modal);
+        delete window.__browserAuditPurificationCommitLock;
+      });
+    }
+  }
+  add(
+    'shop purification locks dismissal until its delayed commit finishes',
+    !!shopPurificationCommitLockProbe &&
+      shopPurificationCommitLockProbe.lockedImmediately &&
+      shopPurificationCommitLockProbe.escapeBlocked &&
+      shopPurificationCommitLockProbe.programmaticCloseBlocked &&
+      shopPurificationCommitLockProbe.modalClosedAfterCommit &&
+      shopPurificationCommitLockProbe.removedExactlyOne &&
+      shopPurificationCommitLockProbe.sold,
+    JSON.stringify(shopPurificationCommitLockProbe || null)
   );
 
   const shopServiceDetailClickProbe = await page.evaluate(() => {
@@ -3863,10 +4024,20 @@ async function safeScreenshot(page, outPath) {
     let afterHistory = beforeHistory;
     let afterSummary = summaryText;
     let modalOpened = false;
+    let modalFocused = false;
+    let escapeBlocked = false;
     if (typeof game.showEndlessParanoiaSelection === 'function') {
       game.showEndlessParanoiaSelection(26);
       await new Promise((resolve) => setTimeout(resolve, 80));
-      modalOpened = !!document.getElementById('event-modal')?.classList.contains('active');
+      const modal = document.getElementById('event-modal');
+      modalOpened = !!modal?.classList.contains('active');
+      modalFocused = !!modal && modal.contains(document.activeElement);
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true
+      }));
+      escapeBlocked = !!modal?.classList.contains('active');
       const buttons = Array.from(document.querySelectorAll('#event-choices .event-choice'));
       choiceCount = buttons.length;
       if (buttons[0]) {
@@ -3885,6 +4056,8 @@ async function safeScreenshot(page, outPath) {
       summaryText,
       effectTexts,
       modalOpened,
+      modalFocused,
+      escapeBlocked,
       choiceCount,
       beforeHistory,
       afterHistory,
@@ -3899,10 +4072,49 @@ async function safeScreenshot(page, outPath) {
       /偏执/.test(endlessParanoiaProbe.summaryText || '') &&
       endlessParanoiaProbe.effectTexts.length >= 1 &&
       endlessParanoiaProbe.modalOpened &&
+      endlessParanoiaProbe.modalFocused &&
+      endlessParanoiaProbe.escapeBlocked &&
       Number(endlessParanoiaProbe.choiceCount || 0) >= 3 &&
       Number(endlessParanoiaProbe.afterHistory || 0) > Number(endlessParanoiaProbe.beforeHistory || 0) &&
       /偏执/.test(endlessParanoiaProbe.afterSummary || ''),
     JSON.stringify(endlessParanoiaProbe || null)
+  );
+
+  const endlessBoonMandatoryChoiceProbe = await page.evaluate(async () => {
+    if (!window.game || typeof game.showEndlessBoonSelection !== 'function') return null;
+    let onDoneCount = 0;
+    game.showEndlessBoonSelection(() => {
+      onDoneCount += 1;
+    });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    const modal = document.getElementById('event-modal');
+    const buttons = Array.from(document.querySelectorAll('#event-choices .event-choice:not(.disabled)'));
+    const focusInside = !!modal && modal.contains(document.activeElement);
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true
+    }));
+    const escapeBlocked = !!modal?.classList.contains('active');
+    if (buttons[0]) buttons[0].click();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    return {
+      choiceCount: buttons.length,
+      focusInside,
+      escapeBlocked,
+      modalClosedAfterChoice: !modal?.classList.contains('active'),
+      onDoneCount
+    };
+  });
+  add(
+    'endless boon requires a keyboard-accessible choice before progression continues',
+    !!endlessBoonMandatoryChoiceProbe &&
+      Number(endlessBoonMandatoryChoiceProbe.choiceCount || 0) >= 1 &&
+      endlessBoonMandatoryChoiceProbe.focusInside &&
+      endlessBoonMandatoryChoiceProbe.escapeBlocked &&
+      endlessBoonMandatoryChoiceProbe.modalClosedAfterChoice &&
+      endlessBoonMandatoryChoiceProbe.onDoneCount === 1,
+    JSON.stringify(endlessBoonMandatoryChoiceProbe || null)
   );
 
   const endlessShopPressureProbe = await page.evaluate(() => {

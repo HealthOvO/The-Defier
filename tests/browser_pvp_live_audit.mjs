@@ -1699,7 +1699,21 @@ async function openDisclosure(page, selector) {
 
   await page.click('#pvp-btn', { timeout: 5000, force: true });
   await page.waitForFunction(() => !!window.PVPScene?.handleAuthStateChanged, null, { timeout: 5000 });
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(180);
+  await page.waitForFunction(() => {
+    const root = document.querySelector('[data-live-pvp-root]');
+    const join = document.querySelector('[data-live-action="join-queue"]');
+    if (!root || !join) return false;
+    const style = getComputedStyle(join);
+    const rect = join.getBoundingClientRect();
+    return root.getAttribute('data-live-phase') === 'idle'
+      && root.getAttribute('data-live-auth-state') === 'authenticated'
+      && join.disabled === false
+      && style.display !== 'none'
+      && style.visibility !== 'hidden'
+      && rect.width > 0
+      && rect.height > 0;
+  }, null, { timeout: 5000 });
 
   const defaultEntryProbe = await page.evaluate(() => ({
     activeTab: JSON.parse(window.render_game_to_text()).pvp?.activeTab || '',
@@ -2149,13 +2163,33 @@ async function openDisclosure(page, selector) {
 	      ),
 	    JSON.stringify({ header: mediumEntryProbe, actions: mediumActionProbe }),
 	  );
-	  await safeElementScreenshot(page, '[data-live-pvp-root]', path.join(outDir, 'pvp-live-panel-medium.png'));
+  await safeElementScreenshot(page, '[data-live-pvp-root]', path.join(outDir, 'pvp-live-panel-medium.png'));
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => window.game?.showScreen?.('pvp-screen'));
-  await page.waitForTimeout(150);
-
-  await page.click('[data-pvp-tab="live"]', { timeout: 5000, force: true });
-  await page.waitForSelector('[data-live-loadout-preset="sword"]', { timeout: 5000 });
+  await page.waitForFunction(() => (
+    window.game?.currentScreen === 'pvp-screen'
+    && !window.game?.activeDeferredModuleAction
+    && document.getElementById('pvp-screen')?.classList.contains('active')
+  ), null, { timeout: 15000 });
+  await page.locator('[data-pvp-tab="live"]').click({ timeout: 5000 });
+  await page.evaluate(async () => {
+    window.PVPScene?.stopLivePolling?.();
+    if (window.PVPScene) {
+      window.PVPScene.liveSession = null;
+      window.PVPScene.liveSessionUserScope = '';
+      window.PVPScene.liveInlineHint = '';
+      await window.PVPScene.loadLivePanel();
+    }
+  });
+  await page.waitForFunction(() => {
+    const root = document.querySelector('[data-live-pvp-root]');
+    const sword = root?.querySelector('[data-live-loadout-preset="sword"]');
+    return root?.getAttribute('data-live-phase') === 'idle'
+      && root.getAttribute('data-live-auth-state') === 'authenticated'
+      && !!sword
+      && sword.disabled === false
+      && sword.offsetParent !== null;
+  }, null, { timeout: 10000 });
   const initialPresetProbe = await page.evaluate(() => ({
     selectedPreset: document.querySelector('[data-live-loadout-preset].selected')?.getAttribute('data-live-loadout-preset') || '',
     selectedLoadout: document.querySelector('[data-live-selected-loadout]')?.textContent || '',
@@ -3597,16 +3631,24 @@ async function openDisclosure(page, selector) {
   );
   const foregroundResumeProbe = await page.evaluate(async () => {
     const delay = (ms = 0) => new Promise(resolve => window.setTimeout(resolve, ms));
-    const session = window.PVPScene.getLiveSession();
+    const scene = window.PVPScene;
+    const session = scene.getLiveSession();
     window.__livePvpAuditConnectionMode = 'online';
-    window.PVPScene.activeTab = 'live';
-    const originalForegroundResumeDebounceMs = window.PVPScene.liveForegroundResumeDebounceMs;
-    window.PVPScene.liveForegroundResumeDebounceMs = 80;
-    if (window.PVPScene.liveForegroundResumeTimer) {
-      window.clearTimeout(window.PVPScene.liveForegroundResumeTimer);
-      window.PVPScene.liveForegroundResumeTimer = null;
+    scene.activeTab = 'live';
+    const originalForegroundResumeDebounceMs = scene.liveForegroundResumeDebounceMs;
+    const originalStartLiveHeartbeat = scene.startLiveHeartbeat;
+    scene.liveForegroundResumeDebounceMs = 80;
+    if (scene.liveForegroundResumeTimer) {
+      window.clearTimeout(scene.liveForegroundResumeTimer);
+      scene.liveForegroundResumeTimer = null;
     }
-    window.PVPScene.liveForegroundResumeQueued = false;
+    scene.liveForegroundResumeQueued = false;
+    if (scene.liveHeartbeatTimer) {
+      window.clearInterval(scene.liveHeartbeatTimer);
+      scene.liveHeartbeatTimer = null;
+      scene.liveHeartbeatIntervalMs = 0;
+    }
+    scene.startLiveHeartbeat = () => {};
 
     const counters = {
       resumeRealtime: 0,
@@ -3615,107 +3657,114 @@ async function openDisclosure(page, selector) {
     };
     const originalResumeRealtime = session.resumeRealtime ? session.resumeRealtime.bind(session) : null;
     const originalHeartbeat = session.heartbeat ? session.heartbeat.bind(session) : null;
-    const originalSendLiveHeartbeat = window.PVPScene.sendLiveHeartbeat.bind(window.PVPScene);
+    const originalSendLiveHeartbeat = scene.sendLiveHeartbeat.bind(scene);
     const originalHiddenDescriptor = Object.getOwnPropertyDescriptor(document, 'hidden');
     const originalHeartbeatStateView = window.__livePvpAuditHeartbeatStateView;
     const stateBeforeReconnect = session.getState?.()?.stateView || null;
     let hidden = false;
 
-    session.resumeRealtime = (...args) => {
-      counters.resumeRealtime += 1;
-      return originalResumeRealtime ? originalResumeRealtime(...args) : false;
-    };
-    session.heartbeat = async (...args) => {
-      counters.heartbeat += 1;
-      return originalHeartbeat ? await originalHeartbeat(...args) : null;
-    };
-    window.PVPScene.sendLiveHeartbeat = async (...args) => {
-      counters.sendLiveHeartbeat += 1;
-      return await originalSendLiveHeartbeat(...args);
-    };
-    Object.defineProperty(document, 'hidden', {
-      configurable: true,
-      get: () => hidden,
-    });
-
-    window.__livePvpAuditHeartbeatStateView = stateBeforeReconnect
-      ? JSON.parse(JSON.stringify(stateBeforeReconnect))
-      : window.__makeLivePvpAuditStateView?.(3, 'A', 'active');
-    session.disconnectRealtime?.();
-    await delay(0);
-    window.__livePvpAuditRealtimeHandlers = null;
-    session.connectRealtime?.();
-    session.joinRealtimeMatch?.('pvplm-browser-live');
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      if (session.getState?.()?.realtimeStatus === 'connected') break;
-      await delay(20);
-    }
-    const controlledRealtimeHandlers = window.__livePvpAuditRealtimeHandlers;
-    if (session.getState?.()?.realtimeStatus !== 'connected') {
-      controlledRealtimeHandlers?.onOpen?.();
-      controlledRealtimeHandlers?.onMessage?.({
-        type: 'connected',
-        connectionId: 'audit-live-ws-1',
-        connectionReport: {
-          connectionId: 'audit-live-ws-1',
-          heartbeatIntervalMs: 5000,
-        },
+    try {
+      session.resumeRealtime = (...args) => {
+        counters.resumeRealtime += 1;
+        return originalResumeRealtime ? originalResumeRealtime(...args) : false;
+      };
+      session.heartbeat = async (...args) => {
+        counters.heartbeat += 1;
+        return originalHeartbeat ? await originalHeartbeat(...args) : null;
+      };
+      scene.sendLiveHeartbeat = async (...args) => {
+        counters.sendLiveHeartbeat += 1;
+        return await originalSendLiveHeartbeat(...args);
+      };
+      Object.defineProperty(document, 'hidden', {
+        configurable: true,
+        get: () => hidden,
       });
+
+      window.__livePvpAuditHeartbeatStateView = stateBeforeReconnect
+        ? JSON.parse(JSON.stringify(stateBeforeReconnect))
+        : window.__makeLivePvpAuditStateView?.(3, 'A', 'active');
+      session.disconnectRealtime?.();
       await delay(0);
-    }
-    controlledRealtimeHandlers?.onClose?.();
-    const beforeResumeStatus = session.getState?.()?.realtimeStatus || '';
-    const beforeResumePayload = JSON.parse(window.render_game_to_text()).pvp?.live || null;
-    window.__livePvpAuditRecordRealtime = true;
-    const callsBeforeResume = window.__livePvpAuditCalls.length;
+      window.__livePvpAuditRealtimeHandlers = null;
+      session.connectRealtime?.();
+      session.joinRealtimeMatch?.('pvplm-browser-live');
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        if (session.getState?.()?.realtimeStatus === 'connected') break;
+        await delay(20);
+      }
+      const controlledRealtimeHandlers = window.__livePvpAuditRealtimeHandlers;
+      if (session.getState?.()?.realtimeStatus !== 'connected') {
+        controlledRealtimeHandlers?.onOpen?.();
+        controlledRealtimeHandlers?.onMessage?.({
+          type: 'connected',
+          connectionId: 'audit-live-ws-1',
+          connectionReport: {
+            connectionId: 'audit-live-ws-1',
+            heartbeatIntervalMs: 5000,
+          },
+        });
+        await delay(0);
+      }
+      controlledRealtimeHandlers?.onClose?.();
+      const beforeResumeStatus = session.getState?.()?.realtimeStatus || '';
+      const beforeResumePayload = JSON.parse(window.render_game_to_text()).pvp?.live || null;
+      window.__livePvpAuditRecordRealtime = true;
+      const callsBeforeResume = window.__livePvpAuditCalls.length;
 
-    hidden = true;
-    document.dispatchEvent(new Event('visibilitychange'));
-    await delay(0);
-    const hiddenCounters = { ...counters };
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await delay(0);
+      const hiddenCounters = { ...counters };
 
-    hidden = false;
-    document.dispatchEvent(new Event('visibilitychange'));
-    await delay(0);
-    window.dispatchEvent(new Event('focus'));
-    await delay(0);
-    window.dispatchEvent(new Event('pageshow'));
-    await delay(160);
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      const realtimeState = document.querySelector('[data-live-pvp-root]')?.getAttribute('data-live-realtime-state') || '';
-      const realtimeStatus = document.querySelector('[data-live-realtime-status]')?.textContent || '';
-	      if (realtimeState === 'connected' && /同步：已连接/.test(realtimeStatus)) break;
-      await delay(50);
-    }
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      await delay(0);
+      window.dispatchEvent(new Event('focus'));
+      await delay(0);
+      window.dispatchEvent(new Event('pageshow'));
+      await delay(160);
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const realtimeState = document.querySelector('[data-live-pvp-root]')?.getAttribute('data-live-realtime-state') || '';
+        const realtimeStatus = document.querySelector('[data-live-realtime-status]')?.textContent || '';
+        if (realtimeState === 'connected' && /同步：已连接/.test(realtimeStatus)) break;
+        await delay(50);
+      }
 
-    const probe = {
-      beforeResumeStatus,
-      hiddenCounters,
-      counters: { ...counters },
-      beforePayload: beforeResumePayload,
-      realtimeState: document.querySelector('[data-live-pvp-root]')?.getAttribute('data-live-realtime-state') || '',
-      realtimeStatus: document.querySelector('[data-live-realtime-status]')?.textContent || '',
-      connectionStatus: document.querySelector('[data-live-connection-status]')?.textContent || '',
-      payload: JSON.parse(window.render_game_to_text()).pvp?.live || null,
-      calls: window.__livePvpAuditCalls.slice(callsBeforeResume),
-    };
-
-    session.resumeRealtime = originalResumeRealtime;
-    session.heartbeat = originalHeartbeat;
-    window.PVPScene.sendLiveHeartbeat = originalSendLiveHeartbeat;
-    window.__livePvpAuditRecordRealtime = false;
-    window.PVPScene.liveForegroundResumeDebounceMs = originalForegroundResumeDebounceMs;
-    if (originalHeartbeatStateView == null) {
-      delete window.__livePvpAuditHeartbeatStateView;
-    } else {
-      window.__livePvpAuditHeartbeatStateView = originalHeartbeatStateView;
+      return {
+        beforeResumeStatus,
+        hiddenCounters,
+        counters: { ...counters },
+        beforePayload: beforeResumePayload,
+        realtimeState: document.querySelector('[data-live-pvp-root]')?.getAttribute('data-live-realtime-state') || '',
+        realtimeStatus: document.querySelector('[data-live-realtime-status]')?.textContent || '',
+        connectionStatus: document.querySelector('[data-live-connection-status]')?.textContent || '',
+        payload: JSON.parse(window.render_game_to_text()).pvp?.live || null,
+        calls: window.__livePvpAuditCalls.slice(callsBeforeResume),
+      };
+    } finally {
+      session.resumeRealtime = originalResumeRealtime;
+      session.heartbeat = originalHeartbeat;
+      scene.sendLiveHeartbeat = originalSendLiveHeartbeat;
+      scene.startLiveHeartbeat = originalStartLiveHeartbeat;
+      window.__livePvpAuditRecordRealtime = false;
+      scene.liveForegroundResumeDebounceMs = originalForegroundResumeDebounceMs;
+      if (scene.liveForegroundResumeTimer) {
+        window.clearTimeout(scene.liveForegroundResumeTimer);
+        scene.liveForegroundResumeTimer = null;
+      }
+      scene.liveForegroundResumeQueued = false;
+      if (originalHeartbeatStateView == null) {
+        delete window.__livePvpAuditHeartbeatStateView;
+      } else {
+        window.__livePvpAuditHeartbeatStateView = originalHeartbeatStateView;
+      }
+      if (originalHiddenDescriptor) {
+        Object.defineProperty(document, 'hidden', originalHiddenDescriptor);
+      } else {
+        delete document.hidden;
+      }
     }
-    if (originalHiddenDescriptor) {
-      Object.defineProperty(document, 'hidden', originalHiddenDescriptor);
-    } else {
-      delete document.hidden;
-    }
-    return probe;
   });
   add(
     'live UI foreground resume catches up reconnecting match without manual refresh',
@@ -3800,6 +3849,9 @@ async function openDisclosure(page, selector) {
         };
       };
       if (scene) {
+        scene.stopLiveHeartbeat?.();
+        session?.disconnectRealtime?.();
+        await delay(0);
         scene.liveSession = null;
         scene.activeTab = 'live';
         await scene.loadLivePanel();
@@ -7928,6 +7980,10 @@ async function openDisclosure(page, selector) {
     window.PVPService.reportMatchResult = async () => {
       throw new Error('live UI should not call legacy PVP matching or settlement');
     };
+    window.PVPService.getCurrentUserSafe = () => ({
+      objectId: 'browser-pvp-live-mobile-audit-user',
+      username: '移动端真人论道审计员',
+    });
     window.PVPService.live = {
       connectRealtime: (handlers = {}) => {
         window.setTimeout(() => {
@@ -8003,7 +8059,9 @@ async function openDisclosure(page, selector) {
     () => window.game?.currentScreen === 'pvp-screen'
       && window.PVPScene?.activeTab === 'live'
       && document.getElementById('tab-live')?.classList.contains('active')
-      && document.querySelector('[data-live-action="join-queue"]')?.offsetParent !== null,
+      && document.querySelector('[data-live-pvp-root]')?.getAttribute('data-live-auth-state') === 'authenticated'
+      && document.querySelector('[data-live-action="join-queue"]')?.offsetParent !== null
+      && document.querySelector('[data-live-action="join-queue"]')?.disabled === false,
     null,
     { timeout: 20000 },
   );
@@ -8037,11 +8095,42 @@ async function openDisclosure(page, selector) {
   );
   await mobilePage.click('[data-pvp-tab="live"]', { timeout: 5000, force: true });
   await mobilePage.waitForSelector('[data-live-loadout-preset="shield"]', { timeout: 5000 });
-  await mobilePage.click('[data-live-loadout-preset="shield"]', { timeout: 5000, force: true });
-  await mobilePage.click('[data-live-action="join-queue"]', { timeout: 5000, force: true });
-  await mobilePage.waitForTimeout(100);
-  await mobilePage.click('[data-live-action="refresh-match"]', { timeout: 5000, force: true });
-  await mobilePage.waitForTimeout(250);
+  await mobilePage.click('[data-live-loadout-preset="shield"]', { timeout: 5000 });
+  await mobilePage.click('[data-live-action="join-queue"]', { timeout: 5000 });
+  try {
+    await mobilePage.waitForFunction(() => {
+      const root = document.querySelector('[data-live-pvp-root]');
+      const refresh = root?.querySelector('[data-live-action="refresh-match"]');
+      const phase = root?.getAttribute('data-live-phase') || '';
+      return ['waiting', 'matched', 'setup', 'active', 'sync_required'].includes(phase)
+        && !!refresh
+        && !refresh.disabled
+        && refresh.offsetParent !== null;
+    }, null, { timeout: 10000 });
+  } catch (error) {
+    const readinessProbe = await mobilePage.evaluate(() => {
+      const root = document.querySelector('[data-live-pvp-root]');
+      const refresh = root?.querySelector('[data-live-action="refresh-match"]');
+      const rect = refresh?.getBoundingClientRect();
+      return {
+        rootPhase: root?.getAttribute('data-live-phase') || '',
+        sessionState: window.PVPScene?.getLiveSession?.().getState?.() || null,
+        refreshDisabled: refresh?.disabled ?? null,
+        refreshHidden: refresh?.hidden ?? null,
+        refreshDisplay: refresh ? getComputedStyle(refresh).display : '',
+        refreshRect: rect ? { width: rect.width, height: rect.height } : null,
+        calls: window.__livePvpMobileAuditCalls || []
+      };
+    });
+    throw new Error(`mobile live refresh readiness timed out: ${JSON.stringify(readinessProbe)}`, {
+      cause: error
+    });
+  }
+  await mobilePage.locator('[data-live-pvp-root] [data-live-action="refresh-match"]').click({ timeout: 5000 });
+  await mobilePage.waitForFunction(() => {
+    const phase = document.querySelector('[data-live-pvp-root]')?.getAttribute('data-live-phase') || '';
+    return ['matched', 'setup', 'active'].includes(phase);
+  }, null, { timeout: 10000 });
   const mobileConnectionProbe = await mobilePage.evaluate(() => {
     const node = document.querySelector('[data-live-connection-status]');
     const style = node ? window.getComputedStyle(node) : null;
@@ -8599,6 +8688,7 @@ async function openDisclosure(page, selector) {
         && rect.height > 0;
     });
     const pvpScreen = document.getElementById('pvp-screen');
+    const livePane = document.getElementById('tab-live');
     return {
       phase: root?.getAttribute('data-live-phase') || '',
       scrollWidth: document.documentElement.scrollWidth,
@@ -8606,6 +8696,10 @@ async function openDisclosure(page, selector) {
       viewportHeight: window.innerHeight,
       bodyScrollHeight: document.body.scrollHeight,
       screenScrollHeight: pvpScreen?.scrollHeight || 0,
+      liveScrollTop: livePane?.scrollTop || 0,
+      liveScrollHeight: livePane?.scrollHeight || 0,
+      liveClientHeight: livePane?.clientHeight || 0,
+      liveOverflowY: livePane ? getComputedStyle(livePane).overflowY : '',
       root: toRect(root),
       statusCard: toRect(statusCard),
       eventPanel: toRect(eventPanel),
@@ -8613,9 +8707,21 @@ async function openDisclosure(page, selector) {
       buttons: buttons.map((button) => toRect(button)),
     };
   });
-  await mobilePage.evaluate(() => {
-    document.querySelector('[data-live-action="surrender"]')?.scrollIntoView({ block: 'end', inline: 'nearest' });
-  }).catch(() => {});
+  const livePaneBox = await mobilePage.locator('#tab-live').boundingBox();
+  const mobileViewport = mobilePage.viewportSize();
+  if (!livePaneBox || !mobileViewport) {
+    throw new Error('mobile live pane is not available for player-input scroll verification');
+  }
+  await mobilePage.mouse.move(
+    Math.min(mobileViewport.width - 2, Math.max(2, livePaneBox.x + (livePaneBox.width / 2))),
+    Math.min(mobileViewport.height - 2, Math.max(2, livePaneBox.y + Math.min(livePaneBox.height / 2, 240))),
+  );
+  await mobilePage.mouse.wheel(0, 900);
+  await mobilePage.waitForFunction(
+    () => (document.getElementById('tab-live')?.scrollTop || 0) > 0,
+    undefined,
+    { timeout: 2000 },
+  );
   await mobilePage.waitForTimeout(100);
   const mobileBottomProbe = await mobilePage.evaluate(() => {
     const toRect = (el) => {
@@ -8634,9 +8740,14 @@ async function openDisclosure(page, selector) {
         hitOk: !!hit && (hit === el || el.contains(hit)),
       };
     };
+    const livePane = document.getElementById('tab-live');
     return {
       viewportWidth: window.innerWidth,
       viewportHeight: window.innerHeight,
+      liveScrollTop: livePane?.scrollTop || 0,
+      liveScrollHeight: livePane?.scrollHeight || 0,
+      liveClientHeight: livePane?.clientHeight || 0,
+      liveOverflowY: livePane ? getComputedStyle(livePane).overflowY : '',
       buttons: Array.from(document.querySelectorAll('.pvp-live-footer [data-live-action]'))
         .filter((button) => {
           const style = getComputedStyle(button);
@@ -8658,7 +8769,8 @@ async function openDisclosure(page, selector) {
       && mobileProbe.statusCard?.top >= -1
       && mobileProbe.statusCard?.left >= -1
       && mobileProbe.statusCard?.right <= mobileProbe.viewportWidth + 2
-      && mobileProbe.screenScrollHeight > mobileProbe.viewportHeight
+      && mobileProbe.liveScrollHeight > mobileProbe.liveClientHeight
+      && /auto|scroll/.test(mobileProbe.liveOverflowY)
       && mobileProbe.root?.left >= 0
       && mobileProbe.root?.right <= mobileProbe.viewportWidth + 2
       && mobileProbe.eventPanel?.left >= -1
@@ -8676,6 +8788,9 @@ async function openDisclosure(page, selector) {
         && rect.right <= mobileNavProbe.viewportWidth + 2
         && rect.height >= 44)
       && mobileBottomProbe.buttons.length >= 1
+      && mobileBottomProbe.liveScrollHeight > mobileBottomProbe.liveClientHeight
+      && /auto|scroll/.test(mobileBottomProbe.liveOverflowY)
+      && mobileBottomProbe.liveScrollTop > mobileProbe.liveScrollTop
       && mobileBottomProbe.buttons.every((rect) => rect && rect.left >= -1 && rect.right <= mobileBottomProbe.viewportWidth + 2 && rect.bottom <= mobileBottomProbe.viewportHeight + 2 && rect.height >= 44 && rect.hitOk),
     JSON.stringify({ nav: mobileNavProbe, top: mobileProbe, bottom: mobileBottomProbe }),
   );

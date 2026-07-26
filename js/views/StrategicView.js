@@ -656,7 +656,9 @@ export class StrategicView {
       };
       choicesEl.appendChild(btn);
     });
-    modal.classList.add('active');
+    this.game.activateModal(modal, '.event-choice.endless-paranoia-choice', {
+      dismissible: false
+    });
   }
   showEndlessBoonSelection(onDone = null) {
     const choices = this.game.getEndlessBoonChoices();
@@ -696,7 +698,9 @@ export class StrategicView {
       };
       choicesEl.appendChild(btn);
     });
-    modal.classList.add('active');
+    this.game.activateModal(modal, '.event-choice:not(.disabled)', {
+      dismissible: false
+    });
   }
 }
 if (typeof window !== 'undefined') {}

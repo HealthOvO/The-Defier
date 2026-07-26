@@ -2574,14 +2574,18 @@ function rectObj(rect) {
         sideRect.top >= mainRect.bottom - 6 &&
         cardRailRect.left >= mainRect.left - 4 &&
         cardRailRect.right <= mainRect.right + 4 &&
-        ['auto', 'scroll'].includes(cardRailStyle.overflowX) &&
-        /x/.test(cardRailStyle.scrollSnapType || '') &&
-        cardRail.scrollWidth > cardRail.clientWidth + 4 &&
+        cardRailStyle.display === 'grid' &&
+        cardRailStyle.gridTemplateColumns.split(/\s+/).filter(Boolean).length === 2 &&
+        !['auto', 'scroll'].includes(cardRailStyle.overflowX) &&
+        !/x/.test(cardRailStyle.scrollSnapType || '') &&
+        cardRail.scrollWidth <= cardRail.clientWidth + 2 &&
         cardRects[0].left >= cardRailRect.left - 2 &&
         cardRects[0].right <= cardRailRect.right + 2 &&
-        cardRects[1].left < cardRailRect.right &&
-        cardRects[1].right > cardRailRect.right &&
-        cardRects.every((rect) => rect.width <= cardRail.clientWidth + 2) &&
+        cardRects[1].left >= cardRailRect.left - 2 &&
+        cardRects[1].right <= cardRailRect.right + 2 &&
+        cardRects[1].left >= cardRects[0].right + 4 &&
+        Math.abs(cardRects[0].top - cardRects[1].top) <= 2 &&
+        cardRects.every((rect) => rect.width >= 140 && rect.width <= 180) &&
         actionsRect.width <= sideRect.width + 2 &&
         rewardScreen?.dataset?.rewardNextActionSource === 'verification' &&
         expeditionPanel?.dataset?.seasonBoardVerificationVisible === 'true' &&
@@ -2600,6 +2604,8 @@ function rectObj(rect) {
       cardRailRect,
       cardRailScrollWidth: cardRail.scrollWidth,
       cardRailClientWidth: cardRail.clientWidth,
+      cardRailDisplay: cardRailStyle.display,
+      cardRailGridTemplateColumns: cardRailStyle.gridTemplateColumns,
       cardRailOverflowX: cardRailStyle.overflowX,
       cardRailScrollSnapType: cardRailStyle.scrollSnapType,
       cardRects,
@@ -2611,7 +2617,7 @@ function rectObj(rect) {
     };
   });
   add(
-    'reward screen keeps its snap card rail contained above the mobile metadata flow',
+    'reward screen keeps both choices contained above the mobile metadata flow',
     !!rewardMobileProbe?.ok,
     JSON.stringify(rewardMobileProbe || null)
   );

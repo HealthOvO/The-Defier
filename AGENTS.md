@@ -9,9 +9,9 @@
 
 - 对于非微小任务，不要等用户再次提醒才使用 subagent。
 - 只要任务里存在至少一条不阻塞主线的并行支线，就应主动派出 1-3 个 subagent。
-- 默认所有 subagent 一律使用 `gpt-5.5`。
-- 若无特殊理由，优先保持 `gpt-5.5 + xhigh reasoning`；不要为了省成本切到 mini 或旧模型。
-- 只有用户明确要求，或任务有非常特殊的工具/性能约束时，才偏离 `gpt-5.5`，并在汇报里注明原因。
+- 默认所有 subagent 一律使用 `gpt-5.6-sol`。
+- 若无特殊理由，优先保持 `gpt-5.6-sol + ultra reasoning`；不要为了省成本切到 luna、mini 或旧模型。
+- 只有用户明确要求，或任务有非常特殊的工具/性能约束时，才偏离 `gpt-5.6-sol + ultra reasoning`，并在汇报里注明原因。
 - 主线程始终负责：
   - 建立最小可执行计划
   - 抓关键路径
@@ -100,7 +100,7 @@
   - 再用 `rsync -az .site/ cloud119:/www/wwwroot/` 同步到服务器。
   - 不要随意对 `/www/wwwroot` 使用 `--delete`，除非已经确认远端历史目录可以删除并做好备份。
 - 后端部署流程：
-  - 用 `rsync -az --delete --exclude='node_modules/' --exclude='db/*.sqlite' --exclude='backend.log' server/ cloud119:/www/server/the-defier-backend/` 同步代码。
+  - 用 `rsync -az --delete --exclude='/node_modules' --exclude='db/*.sqlite' --exclude='db/*.sqlite-*' --exclude='backend.log' server/ cloud119:/www/server/the-defier-backend/` 同步代码。`node_modules` 必须按根目录入口排除，兼容本地该入口为符号链接的情况。
   - 不要覆盖或删除远端 `db/*.sqlite`、`backend.log`、`node_modules/`，避免丢线上数据或破坏 Linux 原生依赖。
   - 后端通过 systemd 服务 `the-defier-backend` 运行，端口为 `9000`。
   - 同步后使用 `ssh cloud119 'systemctl restart the-defier-backend'` 重启，并确认 `systemctl is-active the-defier-backend` 返回 `active`。

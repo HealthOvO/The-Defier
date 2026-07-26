@@ -155,7 +155,7 @@
 @media (max-width: 559px) {
     #event-modal .modal-content.event-view {
         width: calc(100vw - 24px);
-        max-height: calc(100dvh - 32px) !important;
+        max-height: calc(100dvh - 60px) !important;
     }
 
     #event-modal .event-header {
@@ -5256,6 +5256,36 @@ body:has(.modal-overlay.active) .battle-log-panel {
         overflow: hidden;
     }
 
+    #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-command-track {
+        display: none;
+    }
+
+    #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-loop-rail {
+        flex-wrap: nowrap;
+        min-height: 14px;
+        max-height: 14px;
+        margin-top: 2px;
+        gap: 0;
+        overflow: hidden;
+    }
+
+    #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-loop-chip:not(.battle-loop-next) {
+        display: none;
+    }
+
+    #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-loop-next {
+        flex: 1 1 100%;
+        min-height: 14px;
+        height: 14px;
+        padding: 0 5px;
+        border-radius: 5px;
+        font-size: 0.52rem;
+    }
+
+    #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-loop-next .battle-loop-chip-label {
+        display: none;
+    }
+
     #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-command-list,
     #battle-screen #battle-command-panel:has(#battle-tactical-advisor.collapsed) .battle-system-strip {
         display: none;
@@ -5271,6 +5301,15 @@ body:has(.modal-overlay.active) .battle-log-panel {
     #battle-screen #battle-command-panel:has(#battle-tactical-advisor:not(.collapsed)) .battle-command-list,
     #battle-screen #battle-command-panel:has(#battle-tactical-advisor:not(.collapsed)) .battle-system-strip {
         display: none;
+    }
+
+    #battle-screen #battle-command-panel .battle-advisor-spirit-quick {
+        margin-top: 6px;
+    }
+
+    #battle-screen #battle-command-panel .battle-advisor-spirit-quick .battle-advisor-spirit-btn {
+        min-height: var(--fd-hit-target);
+        margin-top: 0;
     }
 
     #battle-screen .resources-container {
@@ -6061,11 +6100,21 @@ body:has(.modal-overlay.active) .battle-log-panel {
     }
 
     #reward-screen .reward-side-column {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
         max-height: calc(100dvh - 76px);
         padding-right: 3px;
         overflow-x: hidden;
+        overflow-y: hidden;
+        overscroll-behavior: contain;
+    }
+
+    #reward-screen .reward-summary-card {
+        min-height: 0;
+        overflow-x: hidden;
         overflow-y: auto;
         overscroll-behavior: contain;
+        scrollbar-gutter: stable;
     }
 
     #reward-screen .reward-card-stage,
@@ -6136,9 +6185,9 @@ body:has(.modal-overlay.active) .battle-log-panel {
     }
 
     #reward-screen .reward-actions {
-        position: sticky;
-        bottom: 0;
-        z-index: 2;
+        position: static;
+        bottom: auto;
+        z-index: auto;
         gap: 6px;
         padding: 8px;
         background: rgba(5, 10, 24, 0.96);
@@ -6583,5 +6632,56 @@ body:has(.modal-overlay.active) .battle-log-panel {
 
     #character-selection-screen .character-selection-footer .menu-btn {
         min-height: 48px;
+    }
+}
+
+/* Keep map feedback in its own transient lane on narrow portrait screens. */
+@media (max-width: 768px) and (min-height: 521px) {
+    body[data-current-screen="map-screen"] #battle-log,
+    body:has(#map-screen.active) #battle-log {
+        top: max(204px, env(safe-area-inset-top)) !important;
+        bottom: auto !important;
+        width: calc(100vw - 24px);
+        max-width: calc(100vw - 24px);
+        min-height: 36px;
+        padding: 7px 12px;
+        font-size: 0.76rem;
+        line-height: 1.3;
+    }
+
+    body[data-current-screen="map-screen"]:has(#battle-log.show) #map-screen .map-screen-v3.show-map-intel .map-content-wrapper,
+    body:has(#map-screen.active):has(#battle-log.show) #map-screen .map-screen-v3.show-map-intel .map-content-wrapper {
+        transform: translateY(48px);
+    }
+}
+
+/* Keep narrow reward cards self-contained while preserving two choices at once. */
+@media (max-width: 420px) {
+    #reward-screen .reward-card,
+    #reward-screen .reward-cards .card,
+    #reward-screen .reward-card-stage .card {
+        overflow: hidden;
+    }
+
+    #reward-screen .reward-cards .card.rarity-legendary::before,
+    #reward-screen .reward-card-stage .card.rarity-legendary::before {
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        animation: none;
+        transform: none;
+    }
+
+    #reward-screen .reward-cards .card-cost,
+    #reward-screen .reward-card-stage .card-cost {
+        top: 4px;
+        left: 4px;
+    }
+
+    #reward-screen .reward-cards .card-header,
+    #reward-screen .reward-card-stage .card-header {
+        min-width: 0;
+        padding-left: 32px;
+        padding-right: 4px;
     }
 }

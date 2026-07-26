@@ -271,19 +271,34 @@ function expectReason(response, status, reason) {
   assert.strictEqual(response.payload?.reason, reason, JSON.stringify(response.payload));
 }
 
+function getRouteDifficulty(choice) {
+  const value = Number(choice?.routeContract?.difficultyRating);
+  return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+}
+
+function pickLowestRiskRouteChoice(projection) {
+  const choices = Array.isArray(projection?.route?.choices) ? projection.route.choices : [];
+  assert(choices.length > 0, 'challenge ladder route projection must expose at least one selectable node');
+  const route = choices.slice().sort((left, right) =>
+    getRouteDifficulty(left) - getRouteDifficulty(right)
+    || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''))
+  )[0];
+  assert(route?.nodeId, 'challenge ladder low-risk route must expose nodeId');
+  assert.strictEqual(
+    getRouteDifficulty(route),
+    Math.min(...choices.map(getRouteDifficulty)),
+    'challenge ladder driver must select the lowest difficulty route contract'
+  );
+  return route;
+}
+
 function chooseCommandFromProjection(projection) {
   if (!projection || typeof projection !== 'object') {
     throw new Error('projection is required to choose a command');
   }
   if (projection.phase === 'route') {
-    const choice = projection.route.choices
-      .slice()
-      .sort((left, right) => {
-        const difficultyDelta = Number(left?.routeContract?.difficultyRating ?? Number.POSITIVE_INFINITY)
-          - Number(right?.routeContract?.difficultyRating ?? Number.POSITIVE_INFINITY);
-        return difficultyDelta || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''));
-      })[0];
-    return ['select_node', { nodeId: choice.nodeId }];
+    const route = pickLowestRiskRouteChoice(projection);
+    return ['select_node', { nodeId: route.nodeId }];
   }
   if (projection.phase === 'reward') {
     const reward = (projection.player.hp < 22

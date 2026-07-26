@@ -20,9 +20,12 @@ function assert(condition, message) {
 
 function createModal(id) {
   const state = new Set(['active']);
+  const attributes = new Map();
+  const listeners = new Map();
   return {
     id,
     onCloseCallback: null,
+    __returnFocus: null,
     classList: {
       contains(name) {
         return state.has(name);
@@ -33,6 +36,42 @@ function createModal(id) {
       remove(name) {
         state.delete(name);
       }
+    },
+    contains(element) {
+      return element === this;
+    },
+    querySelector() {
+      return null;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    setAttribute(name, value) {
+      attributes.set(name, String(value));
+    },
+    getAttribute(name) {
+      return attributes.get(name) || null;
+    },
+    addEventListener(type, handler) {
+      listeners.set(type, handler);
+    },
+    removeEventListener(type, handler) {
+      if (listeners.get(type) === handler) listeners.delete(type);
+    },
+    dispatchKey(key) {
+      let prevented = false;
+      let stopped = false;
+      listeners.get('keydown')?.({
+        key,
+        shiftKey: false,
+        preventDefault() {
+          prevented = true;
+        },
+        stopPropagation() {
+          stopped = true;
+        }
+      });
+      return { prevented, stopped };
     }
   };
 }
@@ -49,6 +88,7 @@ function loadFile(ctx, filePath) {
   const root = path.resolve(__dirname, '..');
   const rewardModal = createModal('reward-modal');
   const genericModal = createModal('generic-confirm-modal');
+  const customModal = createModal('battle-command-modal');
 
   const ctx = vm.createContext({
     console,
@@ -57,6 +97,7 @@ function loadFile(ctx, filePath) {
     Date,
     window: {},
     document: {
+      activeElement: null,
       addEventListener: () => {},
       getElementById: (id) => {
         if (id === 'reward-modal') return rewardModal;
@@ -66,7 +107,10 @@ function loadFile(ctx, filePath) {
       },
       querySelector: () => null,
       querySelectorAll: (selector) => {
-        if (selector === '.modal') return [rewardModal, genericModal];
+        if (selector === '.modal') return [rewardModal, genericModal, customModal];
+        if (selector === '.modal.active') {
+          return [rewardModal, genericModal, customModal].filter(modal => modal.classList.contains('active'));
+        }
         return [];
       },
       createElement: () => ({ classList: { add: () => {} }, appendChild: () => {} })
@@ -75,6 +119,9 @@ function loadFile(ctx, filePath) {
     sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
     setTimeout: (fn) => { fn(); return 0; },
     clearTimeout: () => {},
+    queueMicrotask: (fn) => {
+      if (typeof fn === 'function') fn();
+    },
     alert: () => {},
     Utils: {
       showBattleLog: () => {},
@@ -152,10 +199,36 @@ function loadFile(ctx, filePath) {
     rewardClosed += 1;
   };
 
+  let escapeCancelled = 0;
+  customModal.__modalCancelHandler = () => {
+    escapeCancelled += 1;
+    customModal.__modalCancelHandler = null;
+    customModal.classList.remove('active');
+  };
+  game.openModalWithFocus(customModal, '', { dismissible: false });
+  const blockedEscapeEvent = customModal.dispatchKey('Escape');
+  assert(escapeCancelled === 0, 'mandatory modal Escape should not invoke its cancellation hook');
+  assert(customModal.classList.contains('active'), 'mandatory modal should remain active after Escape');
+  assert(blockedEscapeEvent.prevented && blockedEscapeEvent.stopped, 'mandatory modal Escape should stay inside the dialog');
+
+  game.openModalWithFocus(customModal);
+  const escapeEvent = customModal.dispatchKey('Escape');
+  assert(escapeCancelled === 1, 'Escape should invoke an active modal cancellation hook');
+  assert(escapeEvent.prevented && escapeEvent.stopped, 'handled modal Escape should not leak to global listeners');
+
+  customModal.classList.add('active');
+  let globalCancelled = 0;
+  customModal.__modalCancelHandler = () => {
+    globalCancelled += 1;
+    customModal.__modalCancelHandler = null;
+    customModal.classList.remove('active');
+  };
   game.closeModal();
   assert(rewardClosed === 1, `closing active reward modal should invoke callback exactly once, got ${rewardClosed}`);
+  assert(globalCancelled === 1, 'programmatic modal closure should invoke custom cancellation exactly once');
   assert(!rewardModal.classList.contains('active'), 'reward modal should become inactive after closeModal');
   assert(!genericModal.classList.contains('active'), 'generic modal should also close through closeModal');
+  assert(!customModal.classList.contains('active'), 'custom asynchronous modal should close through closeModal');
 
   game.closeModal();
   assert(rewardClosed === 1, 'reward modal callback should not fire again after it was already consumed');

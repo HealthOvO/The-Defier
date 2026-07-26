@@ -4,8 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import { safeAuditScreenshot } from './helpers/safe_audit_screenshot.mjs';
+
+const require = createRequire(import.meta.url);
+const bcrypt = require('bcryptjs');
+const sqlite3 = require('../server/node_modules/sqlite3').verbose();
 
 const appUrl = process.argv[2] || 'http://127.0.0.1:4173';
 const outDir = process.argv[3] || 'output/browser-auth-ui-cloud-smoke';
@@ -15,6 +20,8 @@ let apiUrl = '';
 const runId = `${Date.now()}_${Math.random().toString(16).slice(2, 10)}`;
 const username = `ui_${Date.now().toString(36)}${Math.random().toString(16).slice(2, 8)}`;
 const password = `pwd_${runId}`;
+const legacyUsername = `legacy_${Date.now().toString(36)}${Math.random().toString(16).slice(2, 7)}`;
+const legacyPassword = '123456';
 const marker = `ui-cloud-marker-${runId}`;
 const dbPath = process.env.BROWSER_AUTH_UI_SMOKE_DB_PATH || path.join(os.tmpdir(), `the-defier-browser-auth-ui-${process.pid}.sqlite`);
 const navigationTimeoutMs = Math.max(30000, Math.floor(Number(process.env.BROWSER_AUTH_UI_SMOKE_NAVIGATION_TIMEOUT_MS) || 60000));
@@ -25,11 +32,23 @@ fs.mkdirSync(outDir, { recursive: true });
 const findings = [];
 const consoleErrors = [];
 const AUTH_UI_CLOUD_FINDING = 'real auth UI register/login syncs global progress, loads cloud slot, and writes save back to cloud';
+const REGISTRATION_VALIDATION_FINDING = 'registration UI validates account and password policy before sending register requests';
+const LEGACY_PASSWORD_LOGIN_FINDING = 'existing legacy account with a six-digit password still logs in through the real backend UI';
 const DEFERRED_SLOT_FINDING = 'login from live PVP defers save-slot selection until returning to the main menu';
 const LOGOUT_UI_FINDING = 'logged-in account control opens security hub and logout-all confirms once before clearing session';
 const SAVE_CONFLICT_FINDING = 'real save CAS conflict modal rebases explicit local or cloud choices without silent overwrite';
 const CLOUD_HISTORY_FINDING = 'cloud save history restores an immutable revision through the real UI';
 const CHALLENGE_CLOUD_RESUME_FINDING = 'real authenticated cloud slot reload preserves the complete pending challenge selection';
+const REQUIRED_FINDINGS = [
+  REGISTRATION_VALIDATION_FINDING,
+  LEGACY_PASSWORD_LOGIN_FINDING,
+  AUTH_UI_CLOUD_FINDING,
+  DEFERRED_SLOT_FINDING,
+  LOGOUT_UI_FINDING,
+  SAVE_CONFLICT_FINDING,
+  CLOUD_HISTORY_FINDING,
+  CHALLENGE_CLOUD_RESUME_FINDING,
+];
 
 function usesHttpsAppWithLoopbackApi(targetApiUrl = apiUrl) {
   try {
@@ -59,6 +78,14 @@ function add(name, pass, detail = '') {
   findings.push({ name, pass, detail });
 }
 
+function ensureRequiredFindings() {
+  REQUIRED_FINDINGS.forEach(name => {
+    if (!findings.some(item => item.name === name)) {
+      add(name, false, 'required auth UI cloud finding was not recorded');
+    }
+  });
+}
+
 function recordConsoleError(text) {
   const message = String(text || '');
   if (/ERR_CONNECTION_(CLOSED|RESET)/.test(message)) return;
@@ -74,6 +101,73 @@ function recordConsoleMessage(message) {
   const sourceUrl = String(location?.url || '').trim();
   recordConsoleError(sourceUrl ? `${message.text()} [${sourceUrl}]` : message.text());
 }
+
+function assertCredentialSafeReport(report) {
+  const forbiddenKeys = new Set([
+    'password',
+    'token',
+    'sessiontoken',
+    'deviceid',
+    'devicename',
+    'body',
+    'postdata',
+  ]);
+  const embeddedForbiddenKey = /["'](?:password|token|sessiontoken|deviceid|devicename|body|postdata)["']\s*:/i;
+
+  const inspect = (value, location) => {
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => inspect(item, `${location}[${index}]`));
+      return;
+    }
+    if (value && typeof value === 'object') {
+      Object.entries(value).forEach(([key, item]) => {
+        if (forbiddenKeys.has(key.toLowerCase())) {
+          throw new Error(`credential-bearing report key is forbidden at ${location}.${key}`);
+        }
+        inspect(item, `${location}.${key}`);
+      });
+      return;
+    }
+    if (typeof value !== 'string') return;
+    if (embeddedForbiddenKey.test(value)) {
+      throw new Error(`credential-bearing report content is forbidden at ${location}`);
+    }
+    const trimmed = value.trim();
+    if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return;
+    try {
+      inspect(JSON.parse(trimmed), `${location}<json>`);
+    } catch (error) {
+      if (error instanceof SyntaxError) return;
+      throw error;
+    }
+  };
+
+  inspect(report, 'report');
+}
+
+function verifyCredentialSafeReportGuard() {
+  const unsafeReports = [
+    { token: 'fixture-secret' },
+    { detail: JSON.stringify({ password: 'fixture-secret' }) },
+    { detail: `registration failed: ${JSON.stringify({ user: { sessionToken: 'fixture-secret' }, deviceName: 'fixture-device' })}` },
+  ];
+  const allRejected = unsafeReports.every(candidate => {
+    try {
+      assertCredentialSafeReport(candidate);
+      return false;
+    } catch (error) {
+      return String(error?.message || error).includes('credential-bearing report');
+    }
+  });
+  if (!allRejected) {
+    throw new Error('credential-safe report guard self-test failed');
+  }
+  assertCredentialSafeReport({
+    detail: JSON.stringify({ tokenPresent: true, passwordLength: 6 }),
+  });
+}
+
+verifyCredentialSafeReportGuard();
 
 async function reserveAvailablePort(preferredPort = 0) {
   const server = net.createServer();
@@ -137,6 +231,54 @@ async function waitForHealth(server) {
   }
   const output = server ? `\nServer output:\n${server.getOutput()}` : '';
   throw new Error(`backend health check timed out: ${lastError?.message || 'unknown'}${output}`);
+}
+
+async function replacePasswordHash(userId, passwordHash) {
+  const changedRows = await new Promise((resolve, reject) => {
+    const connection = new sqlite3.Database(dbPath);
+    connection.configure('busyTimeout', 5000);
+    connection.run(
+      'UPDATE users SET password_hash = ? WHERE id = ?',
+      [passwordHash, userId],
+      function onUpdated(error) {
+        const changes = Number(this?.changes || 0);
+        connection.close(closeError => {
+          if (error) {
+            reject(error);
+            return;
+          }
+          if (closeError) {
+            reject(closeError);
+            return;
+          }
+          resolve(changes);
+        });
+      }
+    );
+  });
+  if (changedRows !== 1) {
+    throw new Error(`legacy password fixture updated ${changedRows} user rows`);
+  }
+}
+
+async function seedLegacyPasswordAccount() {
+  const seedPassword = `LegacySeed_${runId}`;
+  const response = await fetch(`${apiUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username: legacyUsername,
+      password: seedPassword,
+    }),
+  });
+  const payload = await response.json();
+  const userId = String(payload?.user?.objectId || payload?.user?.id || '');
+  if (!response.ok || !payload?.success || !userId) {
+    throw new Error(`legacy account fixture registration failed: ${response.status} ${JSON.stringify(payload)}`);
+  }
+  const passwordHash = await bcrypt.hash(legacyPassword, 10);
+  await replacePasswordHash(userId, passwordHash);
+  return userId;
 }
 
 async function fetchCloudSlots(token) {
@@ -364,6 +506,287 @@ async function waitForGame(page) {
   throw new Error(`auth UI game bootstrap timed out after ${attempts} attempt(s): ${lastError?.message || 'unknown'}`);
 }
 
+async function waitForAuthIdle(page) {
+  await page.waitForFunction(
+    () => window.game?.isAuthBusy !== true,
+    null,
+    { timeout: Math.min(uiWaitTimeoutMs, 5000) }
+  ).catch(() => {});
+}
+
+async function readAuthMessage(page) {
+  return page.evaluate(() => document.getElementById('auth-message')?.textContent?.replace(/\s+/g, ' ').trim() || '');
+}
+
+async function runRegistrationValidationProbe(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const registerCalls = [];
+  let allowRegisterRequest = false;
+  page.on('console', message => {
+    if (message.type() === 'error') recordConsoleMessage(message);
+  });
+  page.on('pageerror', error => recordConsoleError(error.message));
+
+  await page.route('**/api/auth/register', async route => {
+    const request = route.request();
+    let body = {};
+    try {
+      body = JSON.parse(request.postData() || '{}');
+    } catch (error) {
+      body = {};
+    }
+    registerCalls.push({
+      url: request.url(),
+      method: request.method(),
+      username: String(body.username || ''),
+      passwordLength: String(body.password || '').length,
+    });
+    if (!allowRegisterRequest) {
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ success: false, reason: 'registration_unavailable', message: '注册未完成' }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true,
+        token: 'registration-validation-token',
+        user: {
+          objectId: 'registration-validation-user',
+          username: body.username || 'StrongUser',
+          sessionToken: 'registration-validation-token',
+        },
+      }),
+    });
+  });
+  await page.route('**/api/saves**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ success: true, data: [], isEmpty: true }),
+  }));
+  await page.route('**/api/user/global**', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ success: true, globalData: {}, data: {}, globalUpdatedAt: 0 }),
+  }));
+
+  try {
+    await configurePage(page);
+    await waitForGame(page);
+    await page.click('#login-btn');
+    await page.waitForSelector('#auth-modal.active', { timeout: uiWaitTimeoutMs });
+
+    await page.fill('#auth-username', 'reopen_user');
+    await page.fill('#auth-password', 'Abc12345!');
+    await page.evaluate(() => window.game?.showLoginModal?.());
+    const reentrantModalResult = await page.evaluate(() => ({
+      username: document.getElementById('auth-username')?.value || '',
+      passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+      usernameMaxLength: document.getElementById('auth-username')?.maxLength ?? null,
+      modalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+    }));
+
+    const invalidCases = [
+      {
+        name: 'empty username',
+        username: '',
+        password: 'Abc12345!',
+        field: 'username',
+        expected: /账号|用户名|道号/,
+      },
+      {
+        name: 'username length out of range',
+        username: 'ab',
+        password: 'Abc12345!',
+        field: 'username',
+        expected: /用户名|道号|长度|3|24/,
+      },
+      {
+        name: 'username contains unsupported characters',
+        username: 'bad name!',
+        password: 'Abc12345!',
+        field: 'username',
+        expected: /字母|数字|下划线|连字符|字符/,
+      },
+      {
+        name: 'password shorter than eight bytes',
+        username: 'shortpass_user',
+        password: 'Ab12!',
+        field: 'password',
+        expected: /密码|密语|8|字节|长度/,
+      },
+      {
+        name: 'password contains only one category',
+        username: 'singlecat_user',
+        password: 'aaaaaaaa',
+        field: 'password',
+        expected: /两类|类别|字母|数字|符号/,
+      },
+    ];
+    const invalidResults = [];
+    for (const testCase of invalidCases) {
+      allowRegisterRequest = false;
+      const beforeCalls = registerCalls.length;
+      await page.evaluate(() => {
+        const usernameInput = document.getElementById('auth-username');
+        const passwordInput = document.getElementById('auth-password');
+        const message = document.getElementById('auth-message');
+        usernameInput?.removeAttribute('aria-invalid');
+        passwordInput?.removeAttribute('aria-invalid');
+        if (message) {
+          message.textContent = '';
+          delete message.dataset.validationField;
+        }
+      });
+      await page.fill('#auth-username', testCase.username);
+      await page.fill('#auth-password', testCase.password);
+      await page.click('#auth-modal [onclick="game.handleRegister()"]');
+      await waitForAuthIdle(page);
+      await page.waitForTimeout(200);
+      const validationState = await page.evaluate(() => ({
+        message: document.getElementById('auth-message')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+        validationField: document.getElementById('auth-message')?.dataset.validationField || '',
+        usernameInvalid: document.getElementById('auth-username')?.getAttribute('aria-invalid') || '',
+        passwordInvalid: document.getElementById('auth-password')?.getAttribute('aria-invalid') || '',
+      }));
+      const requestCount = registerCalls.length - beforeCalls;
+      invalidResults.push({
+        name: testCase.name,
+        message: validationState.message,
+        validationField: validationState.validationField,
+        usernameInvalid: validationState.usernameInvalid,
+        passwordInvalid: validationState.passwordInvalid,
+        requestCount,
+        requestBlocked: requestCount === 0,
+        messageFresh: validationState.message.length > 0,
+        messageMatched: testCase.expected.test(validationState.message),
+        validationFieldMatched: validationState.validationField === testCase.field,
+        targetMarkedInvalid: testCase.field === 'username'
+          ? validationState.usernameInvalid === 'true' && validationState.passwordInvalid === ''
+          : validationState.passwordInvalid === 'true' && validationState.usernameInvalid === '',
+      });
+    }
+
+    const beforeStrongCalls = registerCalls.length;
+    allowRegisterRequest = true;
+    await page.fill('#auth-username', `StrongUser_${runId.slice(-6)}`);
+    await page.fill('#auth-password', 'Abc12345!');
+    await page.click('#auth-modal [onclick="game.handleRegister()"]');
+    const deadline = Date.now() + Math.min(uiWaitTimeoutMs, 5000);
+    while (Date.now() < deadline && registerCalls.length === beforeStrongCalls) {
+      await page.waitForTimeout(100);
+    }
+    await waitForAuthIdle(page);
+    const strongMessage = await readAuthMessage(page);
+    const strongCalls = registerCalls.slice(beforeStrongCalls);
+    const strongRequest = strongCalls[0] || null;
+
+    return {
+      invalidResults,
+      reentrantModalResult,
+      strongResult: {
+        message: strongMessage,
+        requestCount: strongCalls.length,
+        method: strongRequest?.method || '',
+        url: strongRequest?.url || '',
+        username: strongRequest?.username || '',
+        passwordLength: Number(strongRequest?.passwordLength || 0),
+        sentToRegisterPath: /\/api\/auth\/register$/.test(strongRequest?.url || ''),
+      },
+      registerCalls,
+    };
+  } finally {
+    await context.close();
+  }
+}
+
+async function runLegacyPasswordBackendLoginProbe(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  page.on('console', message => {
+    if (message.type() === 'error') recordConsoleMessage(message);
+  });
+  page.on('pageerror', error => recordConsoleError(error.message));
+
+  try {
+    await configurePage(page);
+    await waitForGame(page);
+    await page.click('#login-btn');
+    await page.waitForSelector('#auth-modal.active', { timeout: uiWaitTimeoutMs });
+    await page.fill('#auth-username', legacyUsername);
+    await page.fill('#auth-password', legacyPassword);
+    const loginResponsePromise = page.waitForResponse(
+      response => /\/api\/auth\/login$/.test(response.url()),
+      { timeout: uiWaitTimeoutMs }
+    );
+    await page.click('#auth-modal [onclick="game.handleLogin()"]');
+    const loginResponse = await loginResponsePromise;
+    const loginPayload = await loginResponse.json();
+    const loginResponseProbe = {
+      status: loginResponse.status(),
+      success: loginPayload?.success === true,
+      reason: String(loginPayload?.reason || ''),
+      message: String(loginPayload?.message || ''),
+      tokenPresent: typeof loginPayload?.token === 'string' && loginPayload.token.length > 0,
+      username: String(loginPayload?.user?.username || ''),
+    };
+    try {
+      await page.waitForFunction(
+        () => !!localStorage.getItem('theDefierServerSession'),
+        null,
+        { timeout: uiWaitTimeoutMs }
+      );
+    } catch (error) {
+      const browserState = await page.evaluate(() => ({
+        authMessage: document.getElementById('auth-message')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+        usernameLength: String(document.getElementById('auth-username')?.value || '').length,
+        passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+        modalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+        authBusy: window.game?.isAuthBusy === true,
+      }));
+      throw new Error(`legacy backend login did not persist browser session: ${JSON.stringify({ loginResponseProbe, browserState })}; ${error.message || error}`);
+    }
+    await page.waitForFunction(
+      expectedUsername => {
+        const loginButtonText = document.getElementById('login-btn')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+        return loginButtonText.includes(expectedUsername);
+      },
+      legacyUsername,
+      { timeout: uiWaitTimeoutMs }
+    );
+    const sessionProbe = await page.evaluate(expectedUsername => {
+      const rawSession = localStorage.getItem('theDefierServerSession');
+      const session = rawSession ? JSON.parse(rawSession) : null;
+      const loginButtonText = document.getElementById('login-btn')?.textContent?.replace(/\s+/g, ' ').trim() || '';
+      return {
+        sessionPresent: !!session?.token,
+        sessionUsername: String(session?.user?.username || ''),
+        loginButtonText,
+        usernameMatched:
+          String(session?.user?.username || '') === expectedUsername
+          && loginButtonText.includes(expectedUsername),
+        authMessage: document.getElementById('auth-message')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+      };
+    }, legacyUsername);
+    const rawSession = await page.evaluate(() => localStorage.getItem('theDefierServerSession'));
+    const session = rawSession ? JSON.parse(rawSession) : null;
+    const cloudSlots = await fetchCloudSlots(session?.token);
+    return {
+      ...sessionProbe,
+      loginResponse: loginResponseProbe,
+      passwordLength: legacyPassword.length,
+      cloudReadSucceeded: Array.isArray(cloudSlots),
+    };
+  } finally {
+    await context.close();
+  }
+}
+
 async function runPvpDeferredSaveSlotSelectionProbe(browser) {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -375,6 +798,24 @@ async function runPvpDeferredSaveSlotSelectionProbe(browser) {
     await configurePage(page);
     await waitForGame(page);
     await page.evaluate(async () => {
+      window.__authModalProbeTrace = [];
+      const recordAuthModalState = (event, stack = '') => {
+        const modal = document.getElementById('auth-modal');
+        window.__authModalProbeTrace.push({
+          event,
+          active: modal?.classList.contains('active') === true,
+          usernameLength: String(document.getElementById('auth-username')?.value || '').length,
+          passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+          stack,
+        });
+      };
+      const originalShowLoginModal = window.game.showLoginModal.bind(window.game);
+      window.game.showLoginModal = (...args) => {
+        recordAuthModalState('show_login_before', new Error().stack || '');
+        const result = originalShowLoginModal(...args);
+        recordAuthModalState('show_login_after');
+        return result;
+      };
       sessionStorage.removeItem('currentSaveSlot');
       localStorage.removeItem('lastSaveSlot');
       window.game.currentSaveSlot = null;
@@ -386,12 +827,38 @@ async function runPvpDeferredSaveSlotSelectionProbe(browser) {
     await page.waitForSelector('#auth-modal.active', { timeout: uiWaitTimeoutMs });
     await page.fill('#auth-username', username);
     await page.fill('#auth-password', password);
+    await page.evaluate(() => {
+      window.__authModalProbeTrace?.push({
+        event: 'credentials_filled',
+        active: document.getElementById('auth-modal')?.classList.contains('active') === true,
+        usernameLength: String(document.getElementById('auth-username')?.value || '').length,
+        passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+        stack: '',
+      });
+    });
     await page.click('#auth-modal [onclick="game.handleLogin()"]');
-    await page.waitForFunction(
-      () => document.getElementById('auth-message')?.textContent?.includes('登录成功'),
-      null,
-      { timeout: uiWaitTimeoutMs }
-    );
+    try {
+      await page.waitForFunction(
+        () => {
+          return !!localStorage.getItem('theDefierServerSession')
+            || /登录成功/.test(document.getElementById('auth-message')?.textContent || '');
+        },
+        null,
+        { timeout: uiWaitTimeoutMs }
+      );
+    } catch (error) {
+      const loginState = await page.evaluate(() => {
+        return {
+          authMessage: document.getElementById('auth-message')?.textContent || '',
+          authBusy: window.game?.isAuthBusy === true,
+          authModalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+          sessionPresent: !!localStorage.getItem('theDefierServerSession'),
+          currentScreen: window.game?.currentScreen || '',
+          authModalProbeTrace: window.__authModalProbeTrace || [],
+        };
+      });
+      throw new Error(`PVP deferred login did not authenticate: ${JSON.stringify(loginState)}; ${error.message || error}`);
+    }
     try {
       await page.waitForFunction(
         () => !!localStorage.getItem('theDefierServerSession')
@@ -404,17 +871,18 @@ async function runPvpDeferredSaveSlotSelectionProbe(browser) {
         { timeout: Math.min(uiWaitTimeoutMs, 15000) }
       );
     } catch (error) {
-      const state = await page.evaluate(() => ({
-        authMessage: document.getElementById('auth-message')?.textContent || '',
-        sessionPresent: !!localStorage.getItem('theDefierServerSession'),
-        authLoggedIn: window.AuthService?.isLoggedIn?.() === true,
-        currentScreen: window.game?.currentScreen || '',
-        currentSaveSlot: window.game?.currentSaveSlot ?? null,
-        pendingSaveSlotSelection: window.game?.pendingSaveSlotSelection,
-        saveSlotsSynced: window.game?.saveSlotsSynced,
-        saveSlotsActive: !!document.getElementById('save-slots-modal')?.classList.contains('active'),
-        pvpAuthenticated: window.PVPScene?.isLiveAuthenticated?.() === true,
-      }));
+      const state = await page.evaluate(() => {
+        return {
+          authMessage: document.getElementById('auth-message')?.textContent || '',
+          sessionPresent: !!localStorage.getItem('theDefierServerSession'),
+          currentScreen: window.game?.currentScreen || '',
+          currentSaveSlot: window.game?.currentSaveSlot ?? null,
+          pendingSaveSlotSelection: window.game?.pendingSaveSlotSelection,
+          saveSlotsSynced: window.game?.saveSlotsSynced,
+          saveSlotsActive: !!document.getElementById('save-slots-modal')?.classList.contains('active'),
+          pvpAuthenticated: window.PVPScene?.isLiveAuthenticated?.() === true,
+        };
+      });
       throw new Error(`PVP deferred save-slot state did not settle: ${JSON.stringify(state)}; ${error.message || error}`);
     }
     const beforeReturn = await page.evaluate(() => ({
@@ -1379,6 +1847,7 @@ async function runRewardCloudRestoreProbe(page, browser, token, serverSession, e
 }
 
 async function runSmoke(page, browser) {
+  activeProbe = 'full smoke: bootstrap and register';
   await configurePage(page);
   await waitForGame(page);
 
@@ -1444,11 +1913,28 @@ async function runSmoke(page, browser) {
   await page.fill('#auth-password', password);
   await page.click('#auth-modal [onclick="game.handleRegister()"]');
 
-  await page.waitForFunction(
-    () => document.getElementById('auth-message')?.textContent?.includes('注册成功'),
-    null,
-    { timeout: uiWaitTimeoutMs }
-  );
+  try {
+    await page.waitForFunction(
+      () => document.getElementById('auth-message')?.textContent?.includes('注册成功'),
+      null,
+      { timeout: uiWaitTimeoutMs }
+    );
+  } catch (error) {
+    const registrationState = await page.evaluate(() => {
+      const authService = window.__THE_DEFIER_SERVICES__?.AuthService || window.AuthService;
+      return {
+        authMessage: document.getElementById('auth-message')?.textContent || '',
+        authBusy: window.game?.isAuthBusy === true,
+        authModalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+        usernameInvalid: document.getElementById('auth-username')?.getAttribute('aria-invalid') || '',
+        passwordInvalid: document.getElementById('auth-password')?.getAttribute('aria-invalid') || '',
+        authServicePresent: !!authService,
+        loggedIn: authService?.isLoggedIn?.() === true,
+        sessionPresent: !!localStorage.getItem('theDefierServerSession'),
+      };
+    });
+    throw new Error(`UI registration did not complete: ${JSON.stringify(registrationState)}; ${error.message || error}`);
+  }
   await page.waitForSelector('#save-slots-modal.active', { timeout: uiWaitTimeoutMs });
   await page.waitForSelector('#save-slots-modal [data-system-action="select-slot"][data-slot-index="0"][data-slot-mode="load"]', { timeout: uiWaitTimeoutMs });
   await safeAuditScreenshot(page, path.join(outDir, 'registered-cloud-slots.png'));
@@ -1486,6 +1972,7 @@ async function runSmoke(page, browser) {
     lastUpdated: Date.now(),
   };
   await uploadGlobalProgress(token, cloudGlobalProgress);
+  activeProbe = 'full smoke: PVP deferred login';
   const deferredSlotProbe = await runPvpDeferredSaveSlotSelectionProbe(browser);
 
   const loginContext = await browser.newContext();
@@ -1506,6 +1993,7 @@ async function runSmoke(page, browser) {
   let cloudHistoryProbe = null;
   let logoutProbe = null;
   try {
+    activeProbe = 'full smoke: login and cloud slot list';
     await configurePage(loginPage);
     await loginPage.addInitScript(({ localAchievementId, localCardBackId, localUnlockId }) => {
       try {
@@ -1527,13 +2015,58 @@ async function runSmoke(page, browser) {
     await loginPage.waitForSelector('#auth-modal.active');
     await loginPage.fill('#auth-username', username);
     await loginPage.fill('#auth-password', password);
-    await loginPage.click('#auth-modal [onclick="game.handleLogin()"]');
-
-    await loginPage.waitForFunction(
-      () => document.getElementById('auth-message')?.textContent?.includes('登录成功'),
-      null,
+    const loginCredentialsBeforeSubmit = await loginPage.evaluate(() => ({
+      usernameLength: String(document.getElementById('auth-username')?.value || '').length,
+      passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+      modalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+    }));
+    const loginResponsePromise = loginPage.waitForResponse(
+      response => /\/api\/auth\/login$/.test(response.url()),
       { timeout: uiWaitTimeoutMs }
     );
+    await loginPage.click('#auth-modal [onclick="game.handleLogin()"]');
+    let loginResponse = null;
+    try {
+      loginResponse = await loginResponsePromise;
+    } catch (error) {
+      const browserState = await loginPage.evaluate(() => ({
+        authMessage: document.getElementById('auth-message')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+        usernameLength: String(document.getElementById('auth-username')?.value || '').length,
+        passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+        modalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+        authBusy: window.game?.isAuthBusy === true,
+      }));
+      throw new Error(`login UI did not send a backend request: ${JSON.stringify({ loginCredentialsBeforeSubmit, browserState })}; ${error.message || error}`);
+    }
+    const loginPayload = await loginResponse.json();
+    const loginResponseProbe = {
+      status: loginResponse.status(),
+      success: loginPayload?.success === true,
+      reason: String(loginPayload?.reason || ''),
+      message: String(loginPayload?.message || ''),
+      tokenPresent: typeof loginPayload?.token === 'string' && loginPayload.token.length > 0,
+      username: String(loginPayload?.user?.username || ''),
+    };
+    try {
+      await loginPage.waitForFunction(
+        () => !!localStorage.getItem('theDefierServerSession'),
+        null,
+        { timeout: uiWaitTimeoutMs }
+      );
+    } catch (error) {
+      const browserState = await loginPage.evaluate(() => ({
+        authMessage: document.getElementById('auth-message')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+        usernameLength: String(document.getElementById('auth-username')?.value || '').length,
+        passwordLength: String(document.getElementById('auth-password')?.value || '').length,
+        modalActive: document.getElementById('auth-modal')?.classList.contains('active') === true,
+        authBusy: window.game?.isAuthBusy === true,
+      }));
+      throw new Error(`login backend response did not persist browser session: ${JSON.stringify({
+        loginCredentialsBeforeSubmit,
+        loginResponseProbe,
+        browserState,
+      })}; ${error.message || error}`);
+    }
     await loginPage.waitForSelector('#save-slots-modal.active', { timeout: uiWaitTimeoutMs });
     globalProbe = await loginPage.evaluate(({ cloudAchievementId, localAchievementId, cloudCardBackId, localCardBackId, cloudUnlockId, localUnlockId }) => {
       const system = window.game?.achievementSystem;
@@ -1612,6 +2145,7 @@ async function runSmoke(page, browser) {
     }, marker);
     await safeAuditScreenshot(loginPage, path.join(outDir, 'login-cloud-slots.png'));
 
+    activeProbe = 'full smoke: load cloud slot';
     await Promise.all([
       loginPage.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: navigationTimeoutMs }),
       loginPage.click(loadSelector),
@@ -1676,6 +2210,7 @@ async function runSmoke(page, browser) {
       },
     };
 
+    activeProbe = 'full smoke: save writeback';
     saveWritebackProbe = await loginPage.evaluate(async ({ writebackGold }) => {
       if (!window.game || typeof window.game.saveGame !== 'function') {
         throw new Error('game.saveGame is unavailable after cloud slot load');
@@ -1719,10 +2254,15 @@ async function runSmoke(page, browser) {
     saveWritebackProbe.cloudSaveTime = Number(writebackRow.saveTime || 0);
     saveWritebackProbe.cloudSaveTimeAdvanced = saveWritebackProbe.cloudSaveTime >= originalCloudSaveTime;
     await safeAuditScreenshot(loginPage, path.join(outDir, 'cloud-save-writeback.png'));
+    activeProbe = 'full smoke: clean cloud restore';
     cleanCloudRestoreProbe = await runCleanCloudRestoreProbe(browser, serverSession, writebackGold);
+    activeProbe = 'full smoke: challenge cloud resume';
     challengeCloudSlotResumeProbe = await runChallengeCloudSlotResumeProbe(browser, serverSession, writebackGold);
+    activeProbe = 'full smoke: reward cloud restore';
     rewardCloudRestoreProbe = await runRewardCloudRestoreProbe(loginPage, browser, loginToken, serverSession, writebackGold);
+    activeProbe = 'full smoke: cloud history restore';
     cloudHistoryProbe = await runCloudHistoryRestoreProbe(browser, loginToken, serverSession, 0);
+    activeProbe = 'full smoke: save conflict decisions';
     saveConflictProbe = {
       invalidSlot: await runInvalidConflictSlotProbe(browser, loginToken, serverSession),
       casRace: await runConflictDecisionProbe(browser, loginToken, serverSession, 'cas-race', 1),
@@ -1730,6 +2270,7 @@ async function runSmoke(page, browser) {
       cloud: await runConflictDecisionProbe(browser, loginToken, serverSession, 'cloud', 3),
     };
 
+    activeProbe = 'full smoke: account security logout';
     await loginPage.evaluate(() => {
       document.getElementById('auth-modal')?.classList.remove('active');
       document.getElementById('save-slots-modal')?.classList.remove('active');
@@ -1792,13 +2333,17 @@ async function runSmoke(page, browser) {
     ]);
     await waitForGame(loginPage);
     await loginPage.waitForTimeout(900);
-    const afterConfirm = await loginPage.evaluate(() => ({
-      sessionPresent: !!localStorage.getItem('theDefierServerSession'),
-      authLoggedIn: !!window.AuthService?.isLoggedIn?.(),
-      loginButtonText: document.getElementById('login-btn')?.textContent?.replace(/\s+/g, ' ').trim() || '',
-      confirmActive: !!document.getElementById('generic-confirm-modal')?.classList.contains('active'),
-      authActive: !!document.getElementById('auth-modal')?.classList.contains('active'),
-    }));
+    const afterConfirm = await loginPage.evaluate(() => {
+      const authService = window.__THE_DEFIER_SERVICES__?.AuthService || window.AuthService;
+      return {
+        sessionPresent: !!localStorage.getItem('theDefierServerSession'),
+        authServicePresent: !!authService,
+        authLoggedIn: !!authService?.isLoggedIn?.(),
+        loginButtonText: document.getElementById('login-btn')?.textContent?.replace(/\s+/g, ' ').trim() || '',
+        confirmActive: !!document.getElementById('generic-confirm-modal')?.classList.contains('active'),
+        authActive: !!document.getElementById('auth-modal')?.classList.contains('active'),
+      };
+    });
     const secondPrompt = {
       dialogMessage: secondDialogMessage,
       dialogCount: logoutDialogCount,
@@ -1850,16 +2395,19 @@ function writeReport() {
     findings,
     consoleErrors,
   };
+  assertCredentialSafeReport(report);
   fs.writeFileSync(path.join(outDir, 'report.json'), JSON.stringify(report, null, 2));
 }
 
 let server = null;
 let browser = null;
+let activeProbe = 'backend startup';
 try {
   port = await reserveAvailablePort(requestedPort);
   apiUrl = `http://127.0.0.1:${port}`;
   server = startBackend();
   await waitForHealth(server);
+  activeProbe = 'browser launch';
   browser = await chromium.launch({
     headless: true,
     executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined,
@@ -1870,6 +2418,45 @@ try {
     if (msg.type() === 'error') recordConsoleMessage(msg);
   });
   page.on('pageerror', error => recordConsoleError(error.message));
+  activeProbe = 'registration validation';
+  const registrationValidationProbe = await runRegistrationValidationProbe(browser);
+  add(
+    REGISTRATION_VALIDATION_FINDING,
+    registrationValidationProbe.invalidResults.every(item => (
+      item.requestBlocked
+      && item.messageFresh
+      && item.messageMatched
+      && item.validationFieldMatched
+      && item.targetMarkedInvalid
+    ))
+      && registrationValidationProbe.reentrantModalResult.modalActive
+      && registrationValidationProbe.reentrantModalResult.username === 'reopen_user'
+      && registrationValidationProbe.reentrantModalResult.passwordLength === 9
+      && registrationValidationProbe.reentrantModalResult.usernameMaxLength === -1
+      && registrationValidationProbe.strongResult.requestCount === 1
+      && registrationValidationProbe.strongResult.method === 'POST'
+      && registrationValidationProbe.strongResult.sentToRegisterPath
+      && /^StrongUser_/.test(registrationValidationProbe.strongResult.username)
+      && registrationValidationProbe.strongResult.passwordLength >= 8,
+    JSON.stringify(registrationValidationProbe)
+  );
+  activeProbe = 'legacy account fixture';
+  await seedLegacyPasswordAccount();
+  activeProbe = 'legacy password browser login';
+  const legacyPasswordLoginProbe = await runLegacyPasswordBackendLoginProbe(browser);
+  add(
+    LEGACY_PASSWORD_LOGIN_FINDING,
+    legacyPasswordLoginProbe.sessionPresent
+      && legacyPasswordLoginProbe.usernameMatched
+      && legacyPasswordLoginProbe.loginResponse.status === 200
+      && legacyPasswordLoginProbe.loginResponse.success
+      && legacyPasswordLoginProbe.loginResponse.tokenPresent
+      && legacyPasswordLoginProbe.loginResponse.username === legacyUsername
+      && legacyPasswordLoginProbe.passwordLength === 6
+      && legacyPasswordLoginProbe.cloudReadSucceeded,
+    JSON.stringify(legacyPasswordLoginProbe)
+  );
+  activeProbe = 'full auth and cloud smoke';
   const result = await runSmoke(page, browser);
   await page.close();
   const invalidSlotConflict = result.saveConflictProbe?.invalidSlot || null;
@@ -2128,15 +2715,23 @@ try {
     JSON.stringify(result.cloudHistoryProbe)
   );
 } catch (error) {
-  add(AUTH_UI_CLOUD_FINDING, false, error?.message || String(error));
-  add(DEFERRED_SLOT_FINDING, false, error?.message || String(error));
-  add(LOGOUT_UI_FINDING, false, error?.message || String(error));
-  add(SAVE_CONFLICT_FINDING, false, error?.message || String(error));
-  add(CLOUD_HISTORY_FINDING, false, error?.message || String(error));
-  add(CHALLENGE_CLOUD_RESUME_FINDING, false, error?.message || String(error));
+  const failureDetail = `${activeProbe}: ${error?.message || String(error)}`;
+  [
+    REGISTRATION_VALIDATION_FINDING,
+    LEGACY_PASSWORD_LOGIN_FINDING,
+    AUTH_UI_CLOUD_FINDING,
+    DEFERRED_SLOT_FINDING,
+    LOGOUT_UI_FINDING,
+    SAVE_CONFLICT_FINDING,
+    CLOUD_HISTORY_FINDING,
+    CHALLENGE_CLOUD_RESUME_FINDING,
+  ].forEach(name => {
+    if (!findings.some(item => item.name === name)) add(name, false, failureDetail);
+  });
 } finally {
   if (browser) await browser.close().catch(() => {});
   await stopBackend(server);
+  ensureRequiredFindings();
   writeReport();
 }
 

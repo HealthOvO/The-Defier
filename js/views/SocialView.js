@@ -2,6 +2,7 @@ import { AuthService } from '../services/authService.js';
 import { AUTH_EXPIRED_EVENT, BackendClient } from '../services/backend-client.js';
 import { RelayExpeditionService } from '../services/relay-expedition-service.js';
 import { safePlayerMessage } from '../ui/player-message.js';
+import { formatSecurityTime, getSecurityEventLabel } from '../ui/account-security-format.js';
 
 export function loadSocialViewStyles() {
   if (typeof import.meta.env !== 'object') return Promise.resolve();
@@ -751,8 +752,8 @@ export class SocialView {
     if (!this.security) return `<div class="social-empty${errorMessage ? ' error' : ''}">${escapeHtml(errorMessage || '正在读取账号安全状态...')}</div>`;
     const sessions = list(root, 'sessions', 'devices');
     const events = list(root, 'recentEvents', 'events').slice(0, 8);
-    const sessionRows = sessions.map(session => `<article class="social-row"><div class="social-identity"><div><strong>${escapeHtml(session.deviceName || '浏览器设备')}${session.current ? ' · 当前' : ''}</strong><span>${escapeHtml(session.lastSeenLabel || session.lastSeenAt || '最近使用')}</span></div></div><div class="social-row-actions"><button type="button" class="danger" data-social-action="revoke-session" data-session-id="${escapeHtml(session.sessionId || session.id)}" ${session.current ? 'disabled' : ''}>撤销</button></div></article>`).join('');
-    const eventRows = events.map(event => `<div class="social-event"><strong>${escapeHtml(event.label || event.eventType || event.type || '安全操作')}</strong><span>${escapeHtml(event.createdAtLabel || event.createdAt || '')}</span></div>`).join('');
+    const sessionRows = sessions.map(session => `<article class="social-row"><div class="social-identity"><div><strong>${escapeHtml(session.deviceName || '浏览器设备')}${session.current ? ' · 当前' : ''}</strong><span>${escapeHtml(session.lastSeenLabel || formatSecurityTime(session.lastSeenAt, '最近使用'))}</span></div></div><div class="social-row-actions"><button type="button" class="danger" data-social-action="revoke-session" data-session-id="${escapeHtml(session.sessionId || session.id)}" ${session.current ? 'disabled' : ''}>撤销</button></div></article>`).join('');
+    const eventRows = events.map(event => `<div class="social-event"><strong>${escapeHtml(getSecurityEventLabel(event))}</strong><span>${escapeHtml(event.createdAtLabel || formatSecurityTime(event.createdAt))}</span></div>`).join('');
     return `<div class="social-security-grid"><section class="social-section"><span class="social-kicker">修改密语</span><h3>立即撤销所有旧会话</h3><form class="social-password-form" data-social-form="password"><label>当前密语<input name="currentPassword" type="password" autocomplete="current-password" required></label><label>新密语<input name="newPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label><label>再次输入<input name="confirmPassword" type="password" minlength="8" maxlength="72" autocomplete="new-password" required></label><button type="submit">更新密语</button></form></section><section class="social-section"><div class="social-section-heading"><h3>设备会话</h3><span>${sessions.length}</span></div>${sessionRows || '<div class="social-empty">当前会话由旧版票据恢复，暂无设备记录。</div>'}<button type="button" class="danger social-wide-action" data-social-action="logout-all">退出所有设备</button></section></div><section class="social-section"><div class="social-section-heading"><h3>最近安全记录</h3><span>仅账号本人可见</span></div>${eventRows || '<div class="social-empty">暂无安全变更记录。</div>'}</section>`;
   }
 
