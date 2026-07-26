@@ -3830,11 +3830,14 @@ class LivePvpStore {
 
     async releaseMatch(match) {
         if (!match || !match.seatsByUserId) return;
-        await this.rememberRecentOpponentPair(match);
-        Object.keys(match.seatsByUserId).forEach(participantUserId => {
-            this.activeMatchByUserId.delete(participantUserId);
-        });
-        this.clearPendingResultsForMatch(match.matchId);
+        try {
+            await this.rememberRecentOpponentPair(match);
+        } finally {
+            Object.keys(match.seatsByUserId).forEach(participantUserId => {
+                this.activeMatchByUserId.delete(participantUserId);
+            });
+            this.clearPendingResultsForMatch(match.matchId);
+        }
     }
 
     async hydrateActiveMatchForUser(userId) {

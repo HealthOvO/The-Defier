@@ -100,21 +100,22 @@ export class InventoryView {
       }
     };
     const cardCounts = {};
+    const getCardKey = card => card.upgraded ? `${card.id}_upgraded` : card.id;
+    const getCardCount = card => cardCounts[getCardKey(card)] || 0;
     cards.forEach(card => {
       if (!card || !card.id) return;
-      const key = card.upgraded ? `${card.id}_upgraded` : card.id;
+      const key = getCardKey(card);
       if (!cardCounts[key]) cardCounts[key] = 0;
       cardCounts[key]++;
     });
     const processedKeys = new Set();
     cards.forEach(card => {
       if (!card || !card.id) return;
-      const key = card.upgraded ? `${card.id}_upgraded` : card.id;
+      const key = getCardKey(card);
       if (processedKeys.has(key)) return;
       processedKeys.add(key);
       let rarity = (card.rarity || 'common').toLowerCase();
       if (!groups[rarity]) rarity = 'common';
-      card._tempCount = cardCounts[key];
       groups[rarity].cards.push(card);
     });
     rarityOrder.forEach((rarityKey, groupIndex) => {
@@ -140,7 +141,7 @@ export class InventoryView {
                     <span class="category-title" style="color: ${group.color}">
                         ${group.icon} ${group.name} 
                     </span>
-                    <span class="category-count">${group.cards.length} 种 / ${group.cards.reduce((sum, c) => sum + c._tempCount, 0)} 张</span>
+                    <span class="category-count">${group.cards.length} 种 / ${group.cards.reduce((sum, card) => sum + getCardCount(card), 0)} 张</span>
                 </div>
                 <div class="category-cards"></div>
             `;
@@ -151,10 +152,11 @@ export class InventoryView {
         wrapper.style.animationDelay = `${groupIndex * 0.1 + idx * 0.05}s`;
         const cardEl = Utils.createCardElement(card, idx);
         cardEl.style.cursor = 'zoom-in';
-        if (card._tempCount > 1) {
+        const cardCount = getCardCount(card);
+        if (cardCount > 1) {
           const badge = document.createElement('div');
           badge.className = 'card-count-badge';
-          badge.textContent = `x${card._tempCount}`;
+          badge.textContent = `x${cardCount}`;
           wrapper.appendChild(badge);
         }
         cardEl.addEventListener('click', () => {

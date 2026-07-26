@@ -8,8 +8,10 @@ node tests/sanity_auth_config_checks.cjs
 node tests/sanity_account_security_platform_checks.cjs
 node tests/sanity_social_graph_platform_checks.cjs
 node tests/sanity_account_social_client_checks.mjs
+node tests/sanity_platform_service_utils_checks.mjs
 node tests/sanity_backend_hmac_checks.cjs
 node tests/sanity_backend_timestamp_checks.cjs
+node tests/sanity_route_helper_checks.cjs
 node tests/sanity_cloud_state_v2_checks.cjs
 node tests/sanity_frontend_cloud_sync_checks.mjs
 node tests/sanity_frontend_cloud_state_v2_checks.mjs

@@ -85,6 +85,54 @@ async function assertTransientSettlementFailureRetriesBeforeRelease() {
   assert.equal(requeueB.status, 'waiting', 'live player should only be released for a new queue after settlement retry succeeds');
 }
 
+async function assertReleaseCleansMemoryWhenRecentOpponentPersistenceFails() {
+  const persistenceError = new Error('recent opponent persistence rejected');
+  const match = {
+    matchId: 'release-persistence-failure-match',
+    mode: 'ranked',
+    seatsByUserId: {
+      'release-user-a': 'A',
+      'release-user-b': 'B',
+    },
+    state: {
+      status: 'finished',
+      mode: 'ranked',
+    },
+  };
+  const store = createLivePvpStore({
+    persistence: {
+      async saveRecentOpponentPair() {
+        throw persistenceError;
+      },
+    },
+  });
+  store.activeMatchByUserId.set('release-user-a', match.matchId);
+  store.activeMatchByUserId.set('release-user-b', match.matchId);
+  store.pendingQueueResults.set('release-ticket-a', {
+    userId: 'release-user-a',
+    matchId: match.matchId,
+  });
+  store.pendingQueueResults.set('release-ticket-b', {
+    userId: 'release-user-b',
+    matchId: match.matchId,
+  });
+  store.pendingQueueResults.set('unrelated-ticket', {
+    userId: 'unrelated-user',
+    matchId: 'unrelated-match',
+  });
+
+  await assert.rejects(
+    () => store.releaseMatch(match),
+    error => error === persistenceError,
+    'recent-opponent persistence failure should remain the releaseMatch rejection',
+  );
+  assert.equal(store.activeMatchByUserId.has('release-user-a'), false, 'failed persistence should still clear player A active match');
+  assert.equal(store.activeMatchByUserId.has('release-user-b'), false, 'failed persistence should still clear player B active match');
+  assert.equal(store.pendingQueueResults.has('release-ticket-a'), false, 'failed persistence should still clear player A pending result');
+  assert.equal(store.pendingQueueResults.has('release-ticket-b'), false, 'failed persistence should still clear player B pending result');
+  assert.equal(store.pendingQueueResults.has('unrelated-ticket'), true, 'release cleanup should preserve unrelated pending results');
+}
+
 async function assertRound14DrawSettlementNoRankedImpact() {
   const { makeSqliteLivePvpSettlement } = require('../server/pvp-live/live-settlement');
   const settlement = makeSqliteLivePvpSettlement();
@@ -467,6 +515,7 @@ function dbRun(sql, params = []) {
   const { initDb } = require('../server/db/database');
   await initDb();
   await assertTransientSettlementFailureRetriesBeforeRelease();
+  await assertReleaseCleansMemoryWhenRecentOpponentPersistenceFails();
   await assertRound14DrawSettlementNoRankedImpact();
   await assertRound14ScoreSettlementWritesRankedHistory();
   await assertBoundaryMatchUsesAuthoritativeStartTime();

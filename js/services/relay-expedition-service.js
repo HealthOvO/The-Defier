@@ -1,5 +1,12 @@
 import { BackendClient } from "./backend-client.js";
 import { AuthoritativeRunService } from "./authoritative-run-service.js";
+import {
+  cloneData,
+  findCandidateValue,
+  normalizeFailure as normalizePlatformFailure,
+  normalizeUserId,
+  sanitizeSnapshotEnvelope
+} from "./platform-service-utils.js";
 
 const SAFE_ID = /^[A-Za-z0-9._:-]{8,128}$/;
 const SAFE_SHORT_ID = /^[A-Za-z0-9._:-]{2,64}$/;
@@ -19,21 +26,6 @@ const DEFAULT_STATE = Object.freeze({
   updatedAt: 0
 });
 
-function cloneData(value) {
-  if (value === undefined || value === null) return value;
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch (error) {
-    if (Array.isArray(value)) return value.slice();
-    if (typeof value === 'object') return { ...value };
-    return value;
-  }
-}
-
-function normalizeUserId(user) {
-  return String(user && (user.objectId || user.id || user.userId || user.username) || '').trim();
-}
-
 function normalizeSafeId(value) {
   const text = String(value || '').trim();
   return SAFE_ID.test(text) ? text : '';
@@ -51,23 +43,7 @@ function normalizeLegIndex(value) {
 }
 
 function normalizeFailure(result = {}, fallbackMessage = '同道远征请求失败') {
-  const failure = {
-    success: false,
-    message: result && result.message ? result.message : fallbackMessage
-  };
-  if (result && result.reason) failure.reason = result.reason;
-  return failure;
-}
-
-function sanitizeSnapshotEnvelope(result) {
-  const snapshot = cloneData(result);
-  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return null;
-  delete snapshot.success;
-  delete snapshot.message;
-  delete snapshot.reason;
-  delete snapshot.error;
-  delete snapshot.suppressed;
-  return snapshot;
+  return normalizePlatformFailure(result, fallbackMessage);
 }
 
 function looksLikeCurrentSnapshot(value) {
@@ -128,30 +104,6 @@ function getProjectionVersion(projection) {
         : null
   );
   return Number.isFinite(version) && version >= 0 ? Math.floor(version) : null;
-}
-
-function readPath(source, path = []) {
-  let cursor = source;
-  for (const key of path) {
-    if (!cursor || typeof cursor !== 'object' || !Object.prototype.hasOwnProperty.call(cursor, key)) {
-      return { found: false, value: undefined };
-    }
-    cursor = cursor[key];
-  }
-  return { found: true, value: cursor };
-}
-
-function findCandidateValue(result, paths = []) {
-  for (const path of paths) {
-    const resolved = readPath(result, path);
-    if (resolved.found) {
-      return {
-        found: true,
-        value: cloneData(resolved.value)
-      };
-    }
-  }
-  return { found: false, value: undefined };
 }
 
 function extractCurrentSnapshot(result, { allowEnvelope = true } = {}) {

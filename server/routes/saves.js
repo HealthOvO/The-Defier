@@ -3,6 +3,7 @@ const express = require('express');
 const { db } = require('../db/database');
 const { authenticate } = require('../middleware/auth');
 const { verifyRequestIntegrity } = require('../utils/hmac');
+const { asyncHandler } = require('./route-helpers');
 const {
     CLOUD_STATE_PROTOCOL_VERSION,
     SAFE_ID,
@@ -23,10 +24,6 @@ const {
 } = require('../cloud-state/service');
 
 const router = express.Router();
-
-function asyncHandler(handler) {
-    return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
-}
 
 function dbGet(sql, params = []) {
     return new Promise((resolve, reject) => {

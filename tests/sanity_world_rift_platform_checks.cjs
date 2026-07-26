@@ -5,6 +5,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { createBattleCommandChooser } = require('./helpers/authoritative-run-driver.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const SHARED_NODE_MODULES = [
@@ -56,7 +57,21 @@ const EXPECTED_TABLES = [
   'world_rift_ops_events',
   'world_rift_ops_counters',
 ];
-const BLOCK_CARDS = new Set(['guard', 'iron_mandate']);
+const BLOCK_CARDS = new Set(['guard', 'iron_mandate', 'ember_riposte', 'mirror_breath', 'warding_stride']);
+const DAMAGE_CARDS = new Set([
+  'strike',
+  'sky_pierce',
+  'life_siphon',
+  'fracture',
+  'ember_riposte',
+  'severing_flow',
+  'archive_surge',
+  'sealbreaker',
+]);
+const chooseBattleCommand = createBattleCommandChooser({
+  blockCardIds: BLOCK_CARDS,
+  damageCardIds: DAMAGE_CARDS,
+});
 
 let userCounter = 0;
 let runCounter = 0;
@@ -352,7 +367,14 @@ function chooseCommandFromProjection(projection) {
     throw new Error('projection is required to choose a command');
   }
   if (projection.phase === 'route') {
-    return ['select_node', { nodeId: projection.route.choices[0].nodeId }];
+    const choice = projection.route.choices
+      .slice()
+      .sort((left, right) => {
+        const difficultyDelta = Number(left?.routeContract?.difficultyRating ?? Number.POSITIVE_INFINITY)
+          - Number(right?.routeContract?.difficultyRating ?? Number.POSITIVE_INFINITY);
+        return difficultyDelta || String(left?.nodeId || '').localeCompare(String(right?.nodeId || ''));
+      })[0];
+    return ['select_node', { nodeId: choice.nodeId }];
   }
   if (projection.phase === 'reward') {
     const reward = (projection.player.hp < 22
@@ -363,19 +385,7 @@ function chooseCommandFromProjection(projection) {
   if (projection.phase !== 'battle') {
     throw new Error(`unsupported projection phase for driver: ${projection.phase}`);
   }
-  const incomingDamage = Number(projection.battle?.enemy?.intent?.amount || 0);
-  const cards = projection.player.hand.slice().sort((left, right) => {
-    const leftBlocks = BLOCK_CARDS.has(left.cardId) ? 1 : 0;
-    const rightBlocks = BLOCK_CARDS.has(right.cardId) ? 1 : 0;
-    const defenseOrder = incomingDamage > projection.player.block
-      ? rightBlocks - leftBlocks
-      : leftBlocks - rightBlocks;
-    return defenseOrder || right.cost - left.cost || left.instanceId.localeCompare(right.instanceId);
-  });
-  const card = cards.find(entry => entry.cost <= projection.player.energy);
-  return card
-    ? ['play_card', { cardInstanceId: card.instanceId }]
-    : ['end_turn', {}];
+  return chooseBattleCommand(projection);
 }
 
 async function submitAction(token, runId, expectedVersion, command, payload, actionId = nextId('action')) {

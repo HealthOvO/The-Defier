@@ -1,6 +1,7 @@
 const express = require('express');
 const { authenticate } = require('../middleware/auth');
 const { verifyRequestIntegrity } = require('../utils/hmac');
+const { asyncHandler, getSignedBusinessPayload } = require('./route-helpers');
 const {
     acceptFriendRequest,
     cancelFriendRequest,
@@ -24,18 +25,6 @@ const {
 } = require('../account-social/squad-service');
 
 const router = express.Router();
-
-function asyncHandler(handler) {
-    return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
-}
-
-function getSignedBusinessPayload(body) {
-    const source = body && typeof body === 'object' && !Array.isArray(body) ? { ...body } : {};
-    delete source.salt;
-    delete source.signature;
-    delete source.signatureMode;
-    return source;
-}
 
 function requireSignedPayload(req, res, payload, route) {
     const signedRoute = `${String(req.method || '').toUpperCase()} ${req.baseUrl}${req.path}`;

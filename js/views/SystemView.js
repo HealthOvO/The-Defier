@@ -748,11 +748,12 @@ export class SystemView {
         const roleId = slotData.player && slotData.player.characterId;
         let roleName = '未知角色';
         let roleIcon = '👤';
+        let imagePath = null;
         if (roleId && typeof CHARACTERS !== 'undefined' && CHARACTERS[roleId]) {
           const c = CHARACTERS[roleId];
           roleName = c.name;
           // Resolve Image Path: Check .image, .portrait, or .avatar (if path)
-          const imagePath = c.image || c.portrait || (c.avatar && c.avatar.includes('/') ? c.avatar : null);
+          imagePath = c.image || c.portrait || (c.avatar && c.avatar.includes('/') ? c.avatar : null);
           if (imagePath) {
             // Use image
             roleIcon = ''; // Clear text icon
@@ -760,9 +761,6 @@ export class SystemView {
           } else {
             roleIcon = c.avatar || '👤';
           }
-
-          // Store for use below
-          slotData._tempImage = imagePath;
         }
         let maxRealm = 1;
         if (slotData.unlockedRealms && Array.isArray(slotData.unlockedRealms)) {
@@ -775,9 +773,9 @@ export class SystemView {
           realmDisplay = `<span style="color:var(--accent-gold); font-weight:bold;">已通关</span>`;
         }
         contentHtml = `
-                    <div class="slot-visual ${slotData._tempImage ? 'is-image' : ''}" 
-                         style="${slotData._tempImage ? `background-image: url('${slotData._tempImage}');` : ''}">
-                        ${slotData._tempImage ? '' : roleIcon}
+                    <div class="slot-visual ${imagePath ? 'is-image' : ''}"
+                         style="${imagePath ? `background-image: url('${imagePath}');` : ''}">
+                        ${imagePath ? '' : roleIcon}
                     </div>
                 
                     <div class="slot-info-primary">${roleName} <span style="font-size:0.8em; opacity:0.7">| ${realmDisplay}</span></div>

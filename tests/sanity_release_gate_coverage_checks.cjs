@@ -5433,14 +5433,14 @@ assert.ok(
   "event.target.closest('.buy-btn')",
 ].forEach((needle) => {
   assert.ok(
-    gameSource.includes(needle),
-    `game shop renderer should open service detail without hijacking buy button marker: ${needle}`,
-  );
-  assert.ok(
     shopView.includes(needle.replace('this.buildShopServiceDetailMeta', 'this.game.buildShopServiceDetailMeta')),
     `shop view should open service detail without hijacking buy button marker: ${needle}`,
   );
 });
+assert.ok(
+  gameSource.includes('return this.shopView.renderShop();'),
+  'game should delegate shop rendering to the tested ShopView implementation',
+);
 
 [
   'mobile battle loop rail stays visible without stealing end-turn or hand-card hit areas',

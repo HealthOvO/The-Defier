@@ -204,6 +204,13 @@ const SCHEMA_MIGRATIONS = [
         ]
     })
 ];
+const ADDITIVE_READINESS_REQUIRED_RESOURCES = Object.freeze([
+    'users.password_changed_at',
+    'users.disabled_at',
+    'social_ops_counters',
+    'world_rift_squad_mutations',
+    'auth_security_counters'
+]);
 const CURRENT_MIGRATION = SCHEMA_MIGRATIONS[SCHEMA_MIGRATIONS.length - 1];
 const SCHEMA_VERSION = CURRENT_MIGRATION.version;
 const CURRENT_MIGRATION_ID = CURRENT_MIGRATION.id;
@@ -260,7 +267,10 @@ const queryRows = (db, sql) => new Promise((resolve, reject) => {
 });
 
 const inspectRequiredResources = async (db) => {
-    const resources = Array.from(new Set(SCHEMA_MIGRATIONS.flatMap(migration => migration.resources || [])));
+    const resources = Array.from(new Set([
+        ...SCHEMA_MIGRATIONS.flatMap(migration => migration.resources || []),
+        ...ADDITIVE_READINESS_REQUIRED_RESOURCES
+    ]));
     const tableRows = await queryRows(db, "SELECT name FROM sqlite_master WHERE type = 'table'");
     const tables = new Set(tableRows.map(row => String(row.name || '')));
     const missingResources = [];

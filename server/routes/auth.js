@@ -1,6 +1,7 @@
 const express = require('express');
 const { verifyRequestIntegrity } = require('../utils/hmac');
 const { authenticate } = require('../middleware/auth');
+const { asyncHandler } = require('./route-helpers');
 const {
     changePassword,
     getSecurityOverview,
@@ -12,10 +13,6 @@ const {
 } = require('../account-social/security-service');
 
 const router = express.Router();
-
-function asyncHandler(handler) {
-    return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
-}
 
 function getClientIp(req) {
     return String(req.headers['x-forwarded-for'] || req.socket && req.socket.remoteAddress || '').trim();

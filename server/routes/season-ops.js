@@ -3,6 +3,7 @@ const express = require('express');
 const { authenticate } = require('../middleware/auth');
 const { verifyRequestIntegrity } = require('../utils/hmac');
 const { getStatus: getProgressionStatus } = require('../progression/service');
+const { asyncHandler } = require('./route-helpers');
 const {
     createLeaderboardSnapshot,
     getDashboard,
@@ -16,10 +17,6 @@ const {
 } = require('../season-ops/service');
 
 const router = express.Router();
-
-function asyncHandler(handler) {
-    return (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
-}
 
 function requireSignedPayload(req, res, payload, route) {
     const integrity = verifyRequestIntegrity(JSON.stringify(payload), req.body && req.body.salt, req.body && req.body.signature, {

@@ -4,6 +4,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const sqlite3 = require('../server/node_modules/sqlite3').verbose();
+const { getSchemaStatus } = require('../server/services/platform/schema-status');
 
 const PORT = Number(process.env.BACKEND_PLATFORM_TEST_PORT || 9022);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
@@ -35,6 +36,65 @@ function dbGet(sql, params = []) {
       else resolve(row);
     });
   });
+}
+
+function dbRun(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    const db = new sqlite3.Database(DB_PATH);
+    db.run(sql, params, function(err) {
+      db.close();
+      if (err) reject(err);
+      else resolve(this);
+    });
+  });
+}
+
+async function inspectSchemaStatus() {
+  const db = new sqlite3.Database(DB_PATH);
+  try {
+    return await getSchemaStatus(db);
+  } finally {
+    await new Promise((resolve, reject) => {
+      db.close(err => {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  }
+}
+
+async function assertAdditiveReadinessResources() {
+  const healthyStatus = await inspectSchemaStatus();
+  assert.strictEqual(healthyStatus.ready, true, 'fully initialized database should satisfy additive readiness resources');
+  assert.deepStrictEqual(healthyStatus.missingResources, [], 'fully initialized database should not report additive readiness gaps');
+
+  const counterTable = await dbGet(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+    ['auth_security_counters'],
+  );
+  assert.ok(counterTable?.sql, 'healthy database should contain auth_security_counters');
+  await dbRun('DROP TABLE auth_security_counters');
+  const missingTableStatus = await inspectSchemaStatus();
+  assert.strictEqual(missingTableStatus.ready, false, 'missing additive readiness table should mark schema unready');
+  assert.deepStrictEqual(
+    missingTableStatus.missingResources,
+    ['auth_security_counters'],
+    'missing additive readiness table should be reported precisely',
+  );
+
+  await dbRun(counterTable.sql);
+  const restoredTableStatus = await inspectSchemaStatus();
+  assert.strictEqual(restoredTableStatus.ready, true, 'restoring the additive readiness table should restore schema readiness');
+  assert.deepStrictEqual(restoredTableStatus.missingResources, [], 'restored additive readiness table should clear missing resources');
+
+  await dbRun('ALTER TABLE users DROP COLUMN password_changed_at');
+  const missingColumnStatus = await inspectSchemaStatus();
+  assert.strictEqual(missingColumnStatus.ready, false, 'missing additive readiness column should mark schema unready');
+  assert.deepStrictEqual(
+    missingColumnStatus.missingResources,
+    ['users.password_changed_at'],
+    'missing additive readiness column should be reported precisely',
+  );
 }
 
 function removeDbFiles() {
@@ -239,6 +299,9 @@ async function main() {
     assert.strictEqual(Number(directiveMigration?.version), 12, 'world-rift campaign directives migration should record schema version 12');
     assert.match(directiveMigration?.checksum || '', /^[a-f0-9]{16,64}$/, 'world-rift campaign directives migration should record stable checksum');
     assert(Number(directiveMigration?.applied_at) > 0, 'world-rift campaign directives migration should record applied timestamp');
+
+    await stopServer(server);
+    await assertAdditiveReadinessResources();
 
     console.log('Backend platform checks passed.');
   } catch (error) {
